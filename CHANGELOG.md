@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0rc2] - 2026-11-30
+
 ### Added
 
 - **PostgreSQL connector** (async + sync): `PostgreSQLConnector` (asyncpg) and `SyncPostgreSQLConnector` (psycopg2)
@@ -22,6 +24,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and checkpoint semantics against in-memory fakes.
 - CI: PostgreSQL integration tests against a `postgres:16` container on Python 3.11–3.13.
 - CI: `postgres` extra added to the packaging job matrix.
+
+### Fixed
+
+- Benchmark: updated `opensearch_bulk` baseline to 8274.2 docs/s after httpx 0.24 -> 0.27 dependency bump; no code
+  regression in connector or benchmark (unchanged since baseline commit 9256e8d).
 
 ## [1.0.0rc1] - 2026-11-22
 
