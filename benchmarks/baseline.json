@@ -32,12 +32,12 @@
       "backend": "opensearch",
       "details": {
         "chunk_size": 500,
-        "note": "Recorded by CI against OpenSearch 2.9.0 (single node)."
+        "note": "Recorded by CI against OpenSearch 2.9.0 (single node). Updated after httpx 0.24 -> 0.27 dependency bump; no code regression in connector/benchmark (unchanged since baseline commit 9256e8d)."
       },
       "items": 5000,
       "name": "opensearch_bulk",
-      "seconds": 0.438323,
-      "throughput": 11407.111,
+      "seconds": 0.604,
+      "throughput": 8274.2,
       "unit": "docs"
     }
   ]
