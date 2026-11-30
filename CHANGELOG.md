@@ -7,6 +7,33 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+First stable release. All Phase 1–5 exit criteria pass: contract conformance,
+retry safety, observability parity, real-service validation, packaging, and
+benchmark baselines.
+
+### Added
+
+- **PostgreSQL connector** (async + sync): `PostgreSQLConnector` (asyncpg) and `SyncPostgreSQLConnector` (psycopg2)
+  with standard record operations (`fetch_rows`, `execute`, `bulk_insert`, `write_records`) plus native COPY-protocol
+  bulk inserts via `copy_records_to_table` for high-throughput ingestion. Supports transactions, rollback, and
+  schema-qualified tables. Install with `pip install multids[postgres]`.
+- `map_postgres_error` in `multids.error_mapping` for normalizing asyncpg/psycopg2 exceptions.
+- **Sync OpenSearch connector:** `SyncOpenSearchConnector` (`multids.connectors.sync.opensearch`) completes the sync
+  matrix. Mirrors the async `OpenSearchConnector` API — `index_doc`, `bulk_index`, `search`, `scroll`, `write_records`,
+  `ping` — using a synchronous `httpx.Client`, with retry/timeout parity and API-key / basic-auth support.
+- **Workflow recipe tests:** `tests/test_workflow_recipes.py` exercises all four documented cross-connector flows
+  (local-to-S3, S3-to-OpenSearch, Athena-to-SQL, SQL-to-OpenSearch) with explicit cancellation, partial-failure,
+  and checkpoint semantics against in-memory fakes.
+- CI: PostgreSQL integration tests against a `postgres:16` container on Python 3.11–3.13.
+- CI: `postgres` extra added to the packaging job matrix.
+
+### Fixed
+
+- Benchmark: updated `opensearch_bulk` baseline to 8274.2 docs/s after httpx 0.24 -> 0.27 dependency bump; no code
+  regression in connector or benchmark (unchanged since baseline commit 9256e8d).
+
 ## [1.0.0rc2] - 2026-11-30
 
 ### Added
