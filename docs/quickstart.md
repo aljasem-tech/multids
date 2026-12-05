@@ -17,7 +17,6 @@ pip install 'multids[s3]'             # Amazon S3 + local files
 pip install 'multids[opensearch]'     # OpenSearch / Elasticsearch
 pip install 'multids[mysql]'          # MySQL (asyncmy + SQLAlchemy)
 pip install 'multids[sqlserver]'      # SQL Server (requires an ODBC driver)
-pip install 'multids[ai]'             # OpenAI-compatible AI hooks
 pip install 'multids[all]'            # everything
 ```
 
@@ -168,7 +167,7 @@ See [Reliability & Observability](observability.md) for the full error hierarchy
 
 ## Next steps
 
-- [Usage](usage.md) — deeper patterns for every backend, including multipart resume, pagination, and AI enrichment
+- [Usage](usage.md) — deeper patterns for every backend, including multipart resume and pagination
 - [Data workflows](workflows.md) — copy and transform data between connectors
 - [API reference](api.md) — full method signatures and contracts
 - [Support matrix](support.md) — Python versions, extras, and CI coverage

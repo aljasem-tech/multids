@@ -50,7 +50,7 @@ Verified in the wheel:
 
 - `multids/py.typed` is included (PEP 561 marker).
 - `greenlet` appears in `Requires-Dist` for the `mysql` and `all` extras.
-- All extras (`ai`, `all`, `local`, `mysql`, `opensearch`, `s3`, `sqlserver`, `sync`) are declared in `Provides-Extra`.
+- All extras (`all`, `local`, `mysql`, `opensearch`, `s3`, `sqlserver`, `sync`) are declared in `Provides-Extra`.
 
 ## CI workflow changes
 

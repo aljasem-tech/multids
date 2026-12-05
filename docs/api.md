@@ -171,13 +171,6 @@ OpenSearch has no sync variant.
 | `filter_records(records, predicate)`          | Filter records                                                 |
 | `batch_records(records, size=N)`              | Group records into batches                                     |
 
-## AI integration
-
-| Class / protocol        | Purpose                                                        |
-|-------------------------|----------------------------------------------------------------|
-| `AIClientInterface`     | Protocol: `async def generate(prompt, **kwargs) -> dict`       |
-| `OpenAIClient(client)`  | Adapter for any OpenAI-compatible async client                 |
-
 ## Telemetry
 
 `multids.telemetry.Telemetry` provides structured events. Inject it into any connector via `telemetry=`:

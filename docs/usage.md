@@ -220,33 +220,6 @@ async def run_query():
 asyncio.run(run_query())
 ```
 
-## AI enrichment
-
-`multids.ai` wraps any OpenAI-compatible async client. Use it to enrich records before indexing:
-
-```python
-import asyncio
-from openai import AsyncOpenAI
-from multids.ai import OpenAIClient
-from multids.connectors.opensearch import OpenSearchConnector
-
-
-async def enrich_and_index():
-    ai = OpenAIClient(AsyncOpenAI())
-    oc = OpenSearchConnector("http://localhost:9200")
-
-    docs = [{"id": "1", "text": "OpenSearch + AI"}]
-    for doc in docs:
-        response = await ai.generate(doc["text"], model="gpt-4o-mini")
-        doc["summary"] = response["content"]
-
-    await oc.bulk_index("my-index", docs)
-    await oc.close()
-
-
-asyncio.run(enrich_and_index())
-```
-
 ## Next steps
 
 - [Data workflows](workflows.md) — copy and transform data between connectors without buffering
