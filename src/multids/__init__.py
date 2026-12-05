@@ -8,6 +8,7 @@ __all__ = [
     "interfaces",
     "plugins",
     "reliability",
+    "schema",
     "telemetry",
     "workflows",
 ]

@@ -18,6 +18,7 @@ from ...contracts import (
 from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
+from ...schema import map_opensearch_type
 from ...telemetry import Telemetry
 
 logger = logging.getLogger("multids.connectors.opensearch")
@@ -417,28 +418,6 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
         return self.bulk_write(target, records, **kwargs)
 
-    @staticmethod
-    def _map_opensearch_type(os_type: str | None) -> str:
-        """Map an OpenSearch field type to a normalized multids type."""
-        if not os_type:
-            return "string"
-        dt = os_type.lower()
-        if dt in ("integer", "long", "short", "byte"):
-            return "integer"
-        if dt in ("float", "double", "half_float", "scaled_float"):
-            return "decimal"
-        if dt in ("keyword", "text", "string"):
-            return "string"
-        if dt in ("date", "date_nanos"):
-            return "datetime"
-        if dt in ("boolean",):
-            return "boolean"
-        if dt in ("object", "nested"):
-            return "json"
-        if dt in ("binary",):
-            return "bytes"
-        return "string"
-
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` index via the OpenSearch _mapping API."""
         mapping = self._request(
@@ -460,7 +439,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
                 SchemaField(
                     name=str(name),
                     type=os_type,
-                    multids_type=self._map_opensearch_type(os_type),
+                    multids_type=map_opensearch_type(os_type),
                     nullable=True,
                     primary_key=False,
                 )

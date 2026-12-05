@@ -22,6 +22,7 @@ from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
+from ...schema import map_sql_type
 from ...telemetry import Telemetry
 
 _BACKEND = "sql"
@@ -321,28 +322,6 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         """Insert or update records (SQL ON CONFLICT not implemented; falls back to bulk_write)."""
         return self.bulk_write(target, records, **kwargs)
 
-    @staticmethod
-    def _map_sql_type(data_type: str | None) -> str:
-        """Map a database-native data type to a normalized multids type."""
-        if not data_type:
-            return "string"
-        dt = data_type.lower()
-        if dt in ("int", "integer", "bigint", "smallint", "tinyint", "mediumint"):
-            return "integer"
-        if dt in ("decimal", "numeric", "float", "double", "real", "double precision"):
-            return "decimal"
-        if dt in ("char", "varchar", "text", "longtext", "mediumtext", "tinytext", "nvarchar", "nchar"):
-            return "string"
-        if dt in ("datetime", "timestamp", "date", "time", "year"):
-            return "datetime"
-        if dt in ("tinyint(1)", "boolean", "bool", "bit"):
-            return "boolean"
-        if dt in ("json", "jsonb"):
-            return "json"
-        if dt in ("blob", "longblob", "mediumblob", "tinyblob", "binary", "varbinary"):
-            return "bytes"
-        return "string"
-
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""
         schema = params.pop("schema", None)
@@ -363,7 +342,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                 SchemaField(
                     name=str(row["column_name"]),
                     type=str(row["data_type"]),
-                    multids_type=self._map_sql_type(str(row["data_type"])),
+                    multids_type=map_sql_type(str(row["data_type"])),
                     nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
                     primary_key=str(row.get("column_key", "")).upper() == "PRI",
                 )

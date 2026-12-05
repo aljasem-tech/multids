@@ -8,6 +8,7 @@ from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
+from ..schema import map_sql_type
 from ..telemetry import Telemetry
 
 _BACKEND = "mssql"
@@ -279,26 +280,6 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         """Insert or update records in ``target`` table (MSSQL MERGE not implemented; falls back to bulk_write)."""
         return await self.bulk_write(target, records, **kwargs)
 
-    @staticmethod
-    def _map_sql_type(data_type: str | None) -> str:
-        """Map a SQL Server-native data type to a normalized multids type."""
-        if not data_type:
-            return "string"
-        dt = data_type.lower()
-        if dt in ("int", "bigint", "smallint", "tinyint"):
-            return "integer"
-        if dt in ("decimal", "numeric", "float", "real", "money", "smallmoney"):
-            return "decimal"
-        if dt in ("char", "varchar", "nchar", "nvarchar", "text", "ntext"):
-            return "string"
-        if dt in ("datetime", "datetime2", "date", "time", "smalldatetime"):
-            return "datetime"
-        if dt in ("bit", "boolean"):
-            return "boolean"
-        if dt in ("binary", "varbinary", "image"):
-            return "bytes"
-        return "string"
-
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""
         schema = params.pop("schema", "dbo")
@@ -314,7 +295,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                 SchemaField(
                     name=str(row["column_name"]),
                     type=str(row["data_type"]),
-                    multids_type=self._map_sql_type(str(row["data_type"])),
+                    multids_type=map_sql_type(str(row["data_type"])),
                     nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
                     primary_key=False,
                 )
