@@ -137,9 +137,7 @@ def test_dlq_add_and_list():
 
     import asyncio as _asyncio
 
-    _asyncio.run(
-        dlq.add("s3", "write", {"key": "k"}, ConnectorConnectionError("boom"))
-    )
+    _asyncio.run(dlq.add("s3", "write", {"key": "k"}, ConnectorConnectionError("boom")))
     entries = _asyncio.run(dlq.list())
     assert len(entries) == 1
     assert entries[0].backend == "s3"

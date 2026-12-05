@@ -250,6 +250,7 @@ def run_operation_sync(
 # Circuit breaker
 # ---------------------------------------------------------------------------
 
+
 class CircuitState(str):
     CLOSED = "closed"
     OPEN = "open"
@@ -371,6 +372,7 @@ def circuit_breaker_sync_call(
 # Dead letter queue
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class DeadLetterQueueEntry:
     """A failed operation waiting for replay.
@@ -484,6 +486,7 @@ class DeadLetterQueue:
 # Rate limiting (token bucket)
 # ---------------------------------------------------------------------------
 
+
 class TokenBucketRateLimiter:
     """Token bucket rate limiter for bounding per-connector request rates.
 
@@ -520,6 +523,7 @@ class TokenBucketRateLimiter:
 # ---------------------------------------------------------------------------
 # Health checks
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class HealthStatus:
@@ -584,6 +588,7 @@ async def check_connector_health(connector: Any, timeout: float = 5.0) -> Health
 # ---------------------------------------------------------------------------
 # Metrics
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class Counter:
@@ -662,13 +667,13 @@ class MetricsCollector:
             label_str = ""
             if labels:
                 label_str = "{" + ",".join(f'{k}="{v}"' for k, v in labels) + "}"
-            lines.append(f'{name}{label_str} {counter.value}')
+            lines.append(f"{name}{label_str} {counter.value}")
         for key, gauge in sorted(self._gauges.items()):
             name, labels = key
             label_str = ""
             if labels:
                 label_str = "{" + ",".join(f'{k}="{v}"' for k, v in labels) + "}"
-            lines.append(f'{name}{label_str} {gauge.value}')
+            lines.append(f"{name}{label_str} {gauge.value}")
         return "\n".join(lines) + ("\n" if lines else "")
 
 
@@ -746,6 +751,7 @@ class CorrelationID:
 # ---------------------------------------------------------------------------
 # Graceful shutdown
 # ---------------------------------------------------------------------------
+
 
 class ShutdownCoordinator:
     """Coordinates graceful shutdown across connectors.

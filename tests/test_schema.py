@@ -5,14 +5,7 @@ from __future__ import annotations
 import pytest
 
 from multids.contracts import SchemaDescription, SchemaField
-from multids.schema import (
-    coerce_record,
-    coerce_record_for_target,
-    map_opensearch_type,
-    map_sql_type,
-    validate_record,
-)
-
+from multids.schema import coerce_record, coerce_record_for_target, map_opensearch_type, map_sql_type, validate_record
 
 # ---------------------------------------------------------------------------
 # map_sql_type
@@ -189,9 +182,7 @@ def test_validate_record_unknown_field():
     schema = SchemaDescription(
         target="t",
         backend="postgres",
-        fields=(
-            SchemaField(name="id", type="integer", multids_type="integer", nullable=False),
-        ),
+        fields=(SchemaField(name="id", type="integer", multids_type="integer", nullable=False),),
     )
     errors = validate_record(schema, {"id": 1, "extra": "x"})
     assert any("unknown field 'extra'" in e for e in errors)

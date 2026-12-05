@@ -235,9 +235,7 @@ def validate_record(
     # Check missing required fields.
     for field in schema.fields:
         if not field.nullable and not field.primary_key and field.name not in present_keys:
-            errors_list.append(
-                f"missing required field '{field.name}' (type={field.multids_type})"
-            )
+            errors_list.append(f"missing required field '{field.name}' (type={field.multids_type})")
 
     # Check for unknown fields.
     unknown = present_keys - schema_keys
