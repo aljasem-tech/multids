@@ -252,6 +252,147 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         except Exception:
             return False
 
+    # ------------------------------------------------------------------
+    # Query DSL helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def build_match_all() -> Dict[str, Any]:
+        """Build a ``match_all`` query body."""
+        return {"query": {"match_all": {}}}
+
+    @staticmethod
+    def build_term_query(field: str, value: Any) -> Dict[str, Any]:
+        """Build a ``term`` query body for exact matches."""
+        return {"query": {"term": {field: value}}}
+
+    @staticmethod
+    def build_match_query(field: str, value: str) -> Dict[str, Any]:
+        """Build a ``match`` query body for full-text search."""
+        return {"query": {"match": {field: value}}}
+
+    @staticmethod
+    def build_range_query(
+        field: str,
+        gte: Any = None,
+        lte: Any = None,
+        gt: Any = None,
+        lt: Any = None,
+    ) -> Dict[str, Any]:
+        """Build a ``range`` query body."""
+        range_clause: Dict[str, Any] = {}
+        if gte is not None:
+            range_clause["gte"] = gte
+        if lte is not None:
+            range_clause["lte"] = lte
+        if gt is not None:
+            range_clause["gt"] = gt
+        if lt is not None:
+            range_clause["lt"] = lt
+        return {"query": {"range": {field: range_clause}}}
+
+    @staticmethod
+    def build_bool_query(
+        must: Optional[list[Dict[str, Any]]] = None,
+        should: Optional[list[Dict[str, Any]]] = None,
+        must_not: Optional[list[Dict[str, Any]]] = None,
+        filter: Optional[list[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Build a ``bool`` query body."""
+        bool_clause: Dict[str, Any] = {}
+        if must:
+            bool_clause["must"] = must
+        if should:
+            bool_clause["should"] = should
+        if must_not:
+            bool_clause["must_not"] = must_not
+        if filter:
+            bool_clause["filter"] = filter
+        return {"query": {"bool": bool_clause}}
+
+    # ------------------------------------------------------------------
+    # Index management
+    # ------------------------------------------------------------------
+
+    async def create_index(
+        self,
+        index: str,
+        settings: Optional[Dict[str, Any]] = None,
+        mappings: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Create an OpenSearch index with optional settings and mappings."""
+        body: Dict[str, Any] = {}
+        if settings:
+            body["settings"] = settings
+        if mappings:
+            body["mappings"] = mappings
+        headers = self._auth_headers()
+        headers.setdefault("Content-Type", "application/json")
+        r = await self._request(
+            "PUT",
+            f"/{index}",
+            json=body,
+            headers=headers,
+            **self._auth_kwargs(),
+        )
+        self._raise_for_status(r)
+        return r.json()
+
+    async def delete_index(self, index: str) -> Dict[str, Any]:
+        """Delete an OpenSearch index."""
+        r = await self._request(
+            "DELETE",
+            f"/{index}",
+            headers=self._auth_headers(),
+            **self._auth_kwargs(),
+        )
+        self._raise_for_status(r)
+        return r.json()
+
+    async def update_settings(self, index: str, settings: Dict[str, Any]) -> Dict[str, Any]:
+        """Update index settings."""
+        headers = self._auth_headers()
+        headers.setdefault("Content-Type", "application/json")
+        r = await self._request(
+            "PUT",
+            f"/{index}/_settings",
+            json=settings,
+            headers=headers,
+            **self._auth_kwargs(),
+        )
+        self._raise_for_status(r)
+        return r.json()
+
+    async def create_alias(self, index: str, alias: str) -> Dict[str, Any]:
+        """Create an alias for an index."""
+        body = {"actions": [{"add": {"index": index, "alias": alias}}]}
+        headers = self._auth_headers()
+        headers.setdefault("Content-Type", "application/json")
+        r = await self._request(
+            "POST",
+            "/_aliases",
+            json=body,
+            headers=headers,
+            **self._auth_kwargs(),
+        )
+        self._raise_for_status(r)
+        return r.json()
+
+    async def delete_alias(self, index: str, alias: str) -> Dict[str, Any]:
+        """Delete an alias from an index."""
+        body = {"actions": [{"remove": {"index": index, "alias": alias}}]}
+        headers = self._auth_headers()
+        headers.setdefault("Content-Type", "application/json")
+        r = await self._request(
+            "POST",
+            "/_aliases",
+            json=body,
+            headers=headers,
+            **self._auth_kwargs(),
+        )
+        self._raise_for_status(r)
+        return r.json()
+
     async def index_doc(self, index: str, doc: Dict[str, Any], id: Optional[str] = None) -> Dict[str, Any]:
         """Index a single document. If `id` is provided, uses PUT to set the document id."""
         headers = self._auth_headers()
