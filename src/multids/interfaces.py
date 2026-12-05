@@ -64,9 +64,7 @@ class Connector(Protocol):
         """Write ``data`` to ``target``. Returns a :class:`WriteResult`."""
         raise NotImplementedError
 
-    async def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Efficiently write many ``records`` to ``target``. Returns a :class:`BulkWriteResult`."""
         raise NotImplementedError
 
@@ -74,9 +72,7 @@ class Connector(Protocol):
         """Delete the record/object identified by ``id`` under ``target``. Returns a :class:`WriteResult`."""
         raise NotImplementedError
 
-    async def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
         raise NotImplementedError
 
@@ -178,9 +174,7 @@ class SyncConnector(Protocol):
         """Write ``data`` to ``target``. Returns a :class:`WriteResult`."""
         raise NotImplementedError
 
-    def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Efficiently write many ``records`` to ``target``. Returns a :class:`BulkWriteResult`."""
         raise NotImplementedError
 
@@ -188,9 +182,7 @@ class SyncConnector(Protocol):
         """Delete the record/object identified by ``id`` under ``target``. Returns a :class:`WriteResult`."""
         raise NotImplementedError
 
-    def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
         raise NotImplementedError
 

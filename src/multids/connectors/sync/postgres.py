@@ -263,9 +263,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         result = self.write_records(target, data, **kwargs)
         return WriteResult(items_written=result.items_written)
 
-    def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Bulk-write records to ``target`` table via COPY."""
         return self.write_records(target, records, **kwargs)
 
@@ -275,9 +273,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
         return WriteResult(items_written=1)
 
-    def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update records (PostgreSQL ON CONFLICT not implemented; falls back to bulk_write)."""
         return self.bulk_write(target, records, **kwargs)
 
@@ -323,6 +319,4 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                     primary_key=False,
                 )
             )
-        return SchemaDescription(
-            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
-        )
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())

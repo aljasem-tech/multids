@@ -99,9 +99,7 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
             await self.write_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), target)
         return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
 
-    async def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Write multiple records as files under ``target`` directory."""
         count = 0
         for record in records:
@@ -122,9 +120,7 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
         await self.delete_object(id)
         return WriteResult(items_written=1)
 
-    async def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update records (overwrites existing files)."""
         return await self.bulk_write(target, records, **kwargs)
 

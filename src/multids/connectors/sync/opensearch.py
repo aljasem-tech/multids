@@ -376,9 +376,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
             self.index_doc(target, data)
         return WriteResult(items_written=1)
 
-    def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Bulk-index documents into ``target`` index."""
         result = self.bulk_index(target, [dict(r) for r in records], **kwargs)
         return BulkWriteResult(items_written=len(result))
@@ -393,9 +391,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         )
         return WriteResult(items_written=1)
 
-    def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
         return self.bulk_write(target, records, **kwargs)
 
@@ -447,6 +443,4 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
                     primary_key=False,
                 )
             )
-        return SchemaDescription(
-            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
-        )
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())

@@ -270,9 +270,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         result = await self.write_records(target, data, **kwargs)
         return WriteResult(items_written=result.items_written)
 
-    async def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Bulk-write records to ``target`` table."""
         return await self.write_records(target, records, **kwargs)
 
@@ -283,9 +281,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         await self.execute(f"DELETE FROM {target} WHERE {where}", *params)
         return WriteResult(items_written=1)
 
-    async def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update records in ``target`` table (MSSQL MERGE not implemented; falls back to bulk_write)."""
         return await self.bulk_write(target, records, **kwargs)
 
@@ -329,6 +325,4 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                     primary_key=False,
                 )
             )
-        return SchemaDescription(
-            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
-        )
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())

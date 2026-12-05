@@ -250,6 +250,7 @@ def test_capabilities_are_accessible_without_network():
 
 # Schema discovery tests
 
+
 def test_schema_description_and_field_are_frozen():
     """SchemaDescription and SchemaField are immutable frozen dataclasses."""
     field = SchemaField(name="id", type="integer", multids_type="integer", nullable=False, primary_key=True)
@@ -328,6 +329,7 @@ def test_athena_connector_discover_schema_returns_empty():
 
 
 # Unified read/write API tests
+
 
 @pytest.mark.asyncio
 async def test_local_connector_unified_api(tmp_path):

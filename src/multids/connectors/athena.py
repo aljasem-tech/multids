@@ -301,9 +301,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
         """Athena is read-only; write is not supported."""
         raise NotImplementedError("AthenaConnector does not support writes")
 
-    async def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Athena is read-only; bulk_write is not supported."""
         raise NotImplementedError("AthenaConnector does not support bulk writes")
 
@@ -311,9 +309,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
         """Athena is read-only; delete is not supported."""
         raise NotImplementedError("AthenaConnector does not support deletes")
 
-    async def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Athena is read-only; upsert is not supported."""
         raise NotImplementedError("AthenaConnector does not support upserts")
 

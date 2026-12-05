@@ -412,9 +412,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
             await self.index_doc(target, data)
         return WriteResult(items_written=1)
 
-    async def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Bulk-index documents into ``target`` index."""
         result = await self.bulk_index(target, [dict(r) for r in records], **kwargs)
         return BulkWriteResult(items_written=len(result))
@@ -429,9 +427,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         )
         return WriteResult(items_written=1)
 
-    async def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
         return await self.bulk_write(target, records, **kwargs)
 
@@ -483,6 +479,4 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
                     primary_key=False,
                 )
             )
-        return SchemaDescription(
-            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
-        )
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())

@@ -390,9 +390,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         self.write_bytes(data, bucket, target)
         return WriteResult(bytes_written=len(data))
 
-    def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Write multiple records as S3 objects under ``target`` prefix."""
         bucket = kwargs.pop("bucket", None)
         if not bucket:
@@ -416,9 +414,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         self.delete_object(bucket, id)
         return WriteResult(items_written=1)
 
-    def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update records (S3 overwrites existing keys with same name)."""
         return self.bulk_write(target, records, **kwargs)
 

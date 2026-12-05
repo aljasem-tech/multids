@@ -159,9 +159,7 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
             self.write_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), target)
         return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
 
-    def bulk_write(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Write multiple records as files under ``target`` directory."""
         count = 0
         for record in records:
@@ -182,9 +180,7 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
         self.delete_object(id)
         return WriteResult(items_written=1)
 
-    def upsert(
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Insert or update records (overwrites existing files)."""
         return self.bulk_write(target, records, **kwargs)
 
