@@ -4,13 +4,7 @@ import asyncio
 from itertools import chain, islice
 from typing import Any, AsyncIterator, Iterable, Mapping, TypeVar
 
-from ..contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    SchemaField,
-    WriteResult,
-)
+from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector

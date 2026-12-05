@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import Any, Iterator, Iterable, Mapping, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional
 
 from ...contracts import (
     BulkWriteResult,

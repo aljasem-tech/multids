@@ -3,13 +3,7 @@ from __future__ import annotations
 import io
 from typing import Any, Iterable, Iterator, Mapping
 
-from ...contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    SchemaField,
-    WriteResult,
-)
+from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext

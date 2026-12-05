@@ -1,5 +1,5 @@
 import json
-from typing import Any, Iterator, Iterable, Mapping, Optional
+from typing import Any, Iterable, Iterator, Mapping, Optional
 
 try:
     import boto3

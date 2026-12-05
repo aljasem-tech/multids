@@ -1,12 +1,6 @@
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
-from ...contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    SchemaField,
-    WriteResult,
-)
+from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext

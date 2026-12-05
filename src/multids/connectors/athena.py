@@ -4,12 +4,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional
 
-from ..contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    WriteResult,
-)
+from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, WriteResult
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector

@@ -9,13 +9,7 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
     create_engine = None
     text = None
 
-from ...contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    SchemaField,
-    WriteResult,
-)
+from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext

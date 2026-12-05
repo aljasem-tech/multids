@@ -6,12 +6,7 @@ try:
 except ImportError:
     boto3 = None
 
-from ...contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    WriteResult,
-)
+from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, WriteResult
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext

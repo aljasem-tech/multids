@@ -3,13 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from ..contracts import (
-    BulkWriteResult,
-    Capabilities,
-    SchemaDescription,
-    SchemaField,
-    WriteResult,
-)
+from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
