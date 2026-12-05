@@ -4,7 +4,15 @@ import json
 import logging
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
 
-from ...contracts import BulkWriteResult, Capabilities, SyncRecordReader, SyncRecordWriter, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    SyncRecordReader,
+    SyncRecordWriter,
+    WriteResult,
+)
 from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
@@ -390,3 +398,55 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
     ) -> BulkWriteResult:
         """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
         return self.bulk_write(target, records, **kwargs)
+
+    @staticmethod
+    def _map_opensearch_type(os_type: str | None) -> str:
+        """Map an OpenSearch field type to a normalized multids type."""
+        if not os_type:
+            return "string"
+        dt = os_type.lower()
+        if dt in ("integer", "long", "short", "byte"):
+            return "integer"
+        if dt in ("float", "double", "half_float", "scaled_float"):
+            return "decimal"
+        if dt in ("keyword", "text", "string"):
+            return "string"
+        if dt in ("date", "date_nanos"):
+            return "datetime"
+        if dt in ("boolean",):
+            return "boolean"
+        if dt in ("object", "nested"):
+            return "json"
+        if dt in ("binary",):
+            return "bytes"
+        return "string"
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Discover the schema of ``target`` index via the OpenSearch _mapping API."""
+        mapping = self._request(
+            "GET",
+            f"/{target}/_mapping",
+            headers=self._auth_headers(),
+            **self._auth_kwargs(),
+        )
+        properties: dict[str, Any] = {}
+        try:
+            index_entry = mapping.get(target, {}) or next(iter(mapping.values()), {})
+            properties = index_entry.get("mappings", {}).get("properties", {})
+        except Exception:
+            properties = {}
+        fields: list[SchemaField] = []
+        for name, prop in properties.items():
+            os_type = str(prop.get("type", ""))
+            fields.append(
+                SchemaField(
+                    name=str(name),
+                    type=os_type,
+                    multids_type=self._map_opensearch_type(os_type),
+                    nullable=True,
+                    primary_key=False,
+                )
+            )
+        return SchemaDescription(
+            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
+        )

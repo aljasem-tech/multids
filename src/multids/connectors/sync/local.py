@@ -8,6 +8,7 @@ from ...contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    SchemaDescription,
     WriteResult,
 )
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncReadable, SyncWritable
@@ -186,3 +187,7 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
     ) -> BulkWriteResult:
         """Insert or update records (overwrites existing files)."""
         return self.bulk_write(target, records, **kwargs)
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Object storage has no fixed schema; return an empty schema description."""
+        return SchemaDescription(target=target, backend="local", fields=())

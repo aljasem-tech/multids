@@ -4,7 +4,12 @@ import asyncio
 from contextlib import AsyncExitStack
 from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional
 
-from ..contracts import BulkWriteResult, Capabilities, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    WriteResult,
+)
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -311,3 +316,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
     ) -> BulkWriteResult:
         """Athena is read-only; upsert is not supported."""
         raise NotImplementedError("AthenaConnector does not support upserts")
+
+    async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Athena schema is query-dependent; return an empty schema description."""
+        return SchemaDescription(target=target, backend="athena", fields=())

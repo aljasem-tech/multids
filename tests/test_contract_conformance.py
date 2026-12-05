@@ -28,6 +28,8 @@ from multids.contracts import (
     BulkWriteResult,
     Capabilities,
     ObjectRef,
+    SchemaDescription,
+    SchemaField,
     SyncObjectStorage,
     SyncRecordReader,
     SyncRecordWriter,
@@ -244,6 +246,85 @@ def test_capabilities_are_accessible_without_network():
     sync_caps = sync_connector.capabilities
     assert isinstance(sync_caps, Capabilities)
     assert sync_caps.read is True
+
+
+# Schema discovery tests
+
+def test_schema_description_and_field_are_frozen():
+    """SchemaDescription and SchemaField are immutable frozen dataclasses."""
+    field = SchemaField(name="id", type="integer", multids_type="integer", nullable=False, primary_key=True)
+    assert field.name == "id"
+    with pytest.raises(AttributeError):
+        field.name = "other"
+
+    schema = SchemaDescription(target="users", backend="postgres", fields=(field,))
+    assert schema.target == "users"
+    assert schema.backend == "postgres"
+    assert len(schema.fields) == 1
+    assert schema.fields[0].multids_type == "integer"
+    assert schema.primary_key == ()
+    with pytest.raises(AttributeError):
+        schema.target = "other"
+
+
+@pytest.mark.asyncio
+async def test_local_connector_discover_schema_returns_empty():
+    """LocalConnector (object storage) returns an empty schema description."""
+    connector = LocalConnector()
+    schema = await connector.discover_schema("some_dir")
+    assert isinstance(schema, SchemaDescription)
+    assert schema.target == "some_dir"
+    assert schema.backend == "local"
+    assert schema.fields == ()
+    assert schema.primary_key == ()
+
+
+def test_sync_local_connector_discover_schema_returns_empty():
+    """SyncLocalConnector (object storage) returns an empty schema description."""
+    connector = SyncLocalConnector()
+    schema = connector.discover_schema("some_dir")
+    assert isinstance(schema, SchemaDescription)
+    assert schema.target == "some_dir"
+    assert schema.backend == "local"
+    assert schema.fields == ()
+    assert schema.primary_key == ()
+
+
+def test_s3_connector_discover_schema_returns_empty():
+    """S3Connector (object storage) returns an empty schema description."""
+    connector = S3Connector()
+    import asyncio
+
+    schema = asyncio.run(connector.discover_schema("some_prefix"))
+    assert isinstance(schema, SchemaDescription)
+    assert schema.target == "some_prefix"
+    assert schema.backend == "s3"
+    assert schema.fields == ()
+
+
+def test_sync_s3_connector_discover_schema_returns_empty():
+    """SyncS3Connector (object storage) returns an empty schema description."""
+    try:
+        connector = SyncS3Connector()
+    except ConnectorDependencyError:
+        pytest.skip("boto3 not installed")
+    schema = connector.discover_schema("some_prefix")
+    assert isinstance(schema, SchemaDescription)
+    assert schema.target == "some_prefix"
+    assert schema.backend == "s3"
+    assert schema.fields == ()
+
+
+def test_athena_connector_discover_schema_returns_empty():
+    """AthenaConnector returns an empty schema description (schema is query-dependent)."""
+    connector = AthenaConnector(region_name="us-east-1")
+    import asyncio
+
+    schema = asyncio.run(connector.discover_schema("some_table"))
+    assert isinstance(schema, SchemaDescription)
+    assert schema.target == "some_table"
+    assert schema.backend == "athena"
+    assert schema.fields == ()
 
 
 # Unified read/write API tests

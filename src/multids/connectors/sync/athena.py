@@ -6,7 +6,12 @@ try:
 except ImportError:
     boto3 = None
 
-from ...contracts import BulkWriteResult, Capabilities, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    WriteResult,
+)
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -221,3 +226,7 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
     ) -> BulkWriteResult:
         """Athena is read-only; upsert is not supported."""
         raise NotImplementedError("SyncAthenaConnector does not support upserts")
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Athena schema is query-dependent; return an empty schema description."""
+        return SchemaDescription(target=target, backend="athena", fields=())

@@ -3,7 +3,13 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, Iterable, Mapping
 
-from ..contracts import BulkWriteResult, Capabilities, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+)
 from ..error_mapping import map_postgres_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -288,3 +294,49 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
     ) -> BulkWriteResult:
         """Insert or update records (PostgreSQL ON CONFLICT not implemented; falls back to bulk_write)."""
         return await self.bulk_write(target, records, **kwargs)
+
+    @staticmethod
+    def _map_sql_type(data_type: str | None) -> str:
+        """Map a PostgreSQL-native data type to a normalized multids type."""
+        if not data_type:
+            return "string"
+        dt = data_type.lower()
+        if dt in ("int2", "int4", "int8", "smallint", "integer", "bigint"):
+            return "integer"
+        if dt in ("numeric", "decimal", "float4", "float8", "real", "double precision"):
+            return "decimal"
+        if dt in ("char", "character", "character varying", "varchar", "text", "name"):
+            return "string"
+        if dt in ("timestamp", "timestamp without time zone", "timestamp with time zone", "date", "time"):
+            return "datetime"
+        if dt in ("boolean", "bool"):
+            return "boolean"
+        if dt in ("json", "jsonb"):
+            return "json"
+        if dt in ("bytea", "blob"):
+            return "bytes"
+        return "string"
+
+    async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Discover the schema of ``target`` table via information_schema."""
+        schema = params.pop("schema", "public")
+        sql = """
+            SELECT column_name, data_type, is_nullable
+            FROM information_schema.columns
+            WHERE table_name = :target AND table_schema = :schema
+            ORDER BY ordinal_position
+        """
+        fields: list[SchemaField] = []
+        async for row in self.fetch_rows(sql, target=target, schema=schema):
+            fields.append(
+                SchemaField(
+                    name=str(row["column_name"]),
+                    type=str(row["data_type"]),
+                    multids_type=self._map_sql_type(str(row["data_type"])),
+                    nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
+                    primary_key=False,
+                )
+            )
+        return SchemaDescription(
+            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=()
+        )

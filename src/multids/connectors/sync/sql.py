@@ -9,7 +9,13 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
     create_engine = None
     text = None
 
-from ...contracts import BulkWriteResult, Capabilities, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+)
 from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -296,6 +302,58 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     ) -> BulkWriteResult:
         """Insert or update records (SQL ON CONFLICT not implemented; falls back to bulk_write)."""
         return self.bulk_write(target, records, **kwargs)
+
+    @staticmethod
+    def _map_sql_type(data_type: str | None) -> str:
+        """Map a database-native data type to a normalized multids type."""
+        if not data_type:
+            return "string"
+        dt = data_type.lower()
+        if dt in ("int", "integer", "bigint", "smallint", "tinyint", "mediumint"):
+            return "integer"
+        if dt in ("decimal", "numeric", "float", "double", "real", "double precision"):
+            return "decimal"
+        if dt in ("char", "varchar", "text", "longtext", "mediumtext", "tinytext", "nvarchar", "nchar"):
+            return "string"
+        if dt in ("datetime", "timestamp", "date", "time", "year"):
+            return "datetime"
+        if dt in ("tinyint(1)", "boolean", "bool", "bit"):
+            return "boolean"
+        if dt in ("json", "jsonb"):
+            return "json"
+        if dt in ("blob", "longblob", "mediumblob", "tinyblob", "binary", "varbinary"):
+            return "bytes"
+        return "string"
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Discover the schema of ``target`` table via information_schema."""
+        schema = params.pop("schema", None)
+        where = "table_name = :target"
+        bind: dict[str, Any] = {"target": target}
+        if schema:
+            where += " AND table_schema = :schema"
+            bind["schema"] = schema
+        sql = f"""
+            SELECT column_name, data_type, is_nullable, column_key
+            FROM information_schema.columns
+            WHERE {where}
+            ORDER BY ordinal_position
+        """
+        fields: list[SchemaField] = []
+        for row in self.stream_records(sql, **bind):
+            fields.append(
+                SchemaField(
+                    name=str(row["column_name"]),
+                    type=str(row["data_type"]),
+                    multids_type=self._map_sql_type(str(row["data_type"])),
+                    nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
+                    primary_key=str(row.get("column_key", "")).upper() == "PRI",
+                )
+            )
+        pk = tuple(f.name for f in fields if f.primary_key)
+        return SchemaDescription(
+            target=target, backend=_BACKEND, fields=tuple(fields), primary_key=pk
+        )
 
 
 class SyncMySQLConnector(SyncSQLConnectorBase):

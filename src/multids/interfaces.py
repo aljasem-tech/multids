@@ -4,7 +4,7 @@ from abc import abstractmethod
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Iterable, Iterator, Mapping, Optional, Protocol, TypedDict, runtime_checkable
 
-from .contracts import BulkWriteResult, WriteResult
+from .contracts import BulkWriteResult, SchemaDescription, WriteResult
 
 DataChunk = bytes
 AsyncByteIterator = AsyncIterator[DataChunk]
@@ -78,6 +78,15 @@ class Connector(Protocol):
         self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
     ) -> BulkWriteResult:
         """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
+
+    async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Discover the schema of ``target`` (table, index, or object prefix).
+
+        Returns a :class:`SchemaDescription` with normalized multids types.
+        Backends without a fixed schema (e.g. object storage) return an empty
+        field list.
+        """
         raise NotImplementedError
 
 
@@ -183,6 +192,15 @@ class SyncConnector(Protocol):
         self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
     ) -> BulkWriteResult:
         """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Discover the schema of ``target`` (table, index, or object prefix).
+
+        Returns a :class:`SchemaDescription` with normalized multids types.
+        Backends without a fixed schema (e.g. object storage) return an empty
+        field list.
+        """
         raise NotImplementedError
 
 

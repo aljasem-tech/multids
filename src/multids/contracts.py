@@ -128,3 +128,34 @@ class Capabilities:
     """Group multiple operations into an atomic transaction."""
     upsert: bool = False
     """Insert-or-update semantics (dedup on conflict) for writes."""
+
+
+@dataclass(frozen=True)
+class SchemaField:
+    """A single field in a discovered schema."""
+
+    name: str
+    """Field name."""
+    type: str
+    """Backend-native type name (e.g. ``VARCHAR(255)``, ``jsonb``, ``object``)."""
+    multids_type: str
+    """Normalized multids type (e.g. string, integer, decimal, boolean,
+    datetime, json, bytes)."""
+    nullable: bool = True
+    """Whether the field can be null."""
+    primary_key: bool = False
+    """Whether the field is part of the primary key."""
+
+
+@dataclass(frozen=True)
+class SchemaDescription:
+    """Discovered schema for a backend target (table, index, or object prefix)."""
+
+    target: str
+    """The discovered target (table name, index name, or prefix)."""
+    backend: str
+    """Backend identifier (e.g. ``postgres``, ``opensearch``, ``s3``)."""
+    fields: tuple[SchemaField, ...]
+    """Ordered fields in the schema."""
+    primary_key: tuple[str, ...] = ()
+    """Primary key field names, if any."""

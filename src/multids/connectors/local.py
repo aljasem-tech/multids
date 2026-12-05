@@ -15,6 +15,7 @@ from ..contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    SchemaDescription,
     WriteResult,
 )
 from ..errors import ConnectorDependencyError
@@ -126,6 +127,10 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
     ) -> BulkWriteResult:
         """Insert or update records (overwrites existing files)."""
         return await self.bulk_write(target, records, **kwargs)
+
+    async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Object storage has no fixed schema; return an empty schema description."""
+        return SchemaDescription(target=target, backend="local", fields=())
 
     async def read_json(self, path: str) -> Any:
         """Read a JSON file and return the parsed object."""

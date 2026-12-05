@@ -12,6 +12,7 @@ from ...contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    SchemaDescription,
     WriteResult,
 )
 from ...error_mapping import map_botocore_error
@@ -420,3 +421,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
     ) -> BulkWriteResult:
         """Insert or update records (S3 overwrites existing keys with same name)."""
         return self.bulk_write(target, records, **kwargs)
+
+    def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
+        """Object storage has no fixed schema; return an empty schema description."""
+        return SchemaDescription(target=target, backend="s3", fields=())
