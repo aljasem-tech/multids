@@ -120,6 +120,39 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         except Exception:
             return False
 
+    def list_buckets(self) -> list[str]:
+        """List all S3 bucket names accessible to this connector."""
+        response = self._client.list_buckets()
+        return [b["Name"] for b in response.get("Buckets", [])]
+
+    def generate_presigned_url(
+        self,
+        bucket: str,
+        key: str,
+        expiration: int = 3600,
+        method: str = "GET",
+    ) -> str:
+        """Generate a presigned URL for an S3 object.
+
+        Args:
+            bucket: S3 bucket name.
+            key: Object key.
+            expiration: URL expiration in seconds (default 3600).
+            method: HTTP method, ``"GET"`` or ``"PUT"`` (default ``"GET"``).
+
+        Returns:
+            A presigned URL string.
+        """
+        if not bucket or not key:
+            raise ValueError("bucket and key are required for generate_presigned_url")
+        client_method = "get_object" if method.upper() == "GET" else "put_object"
+        url = self._client.generate_presigned_url(
+            ClientMethod=client_method,
+            Params={"Bucket": bucket, "Key": key},
+            ExpiresIn=expiration,
+        )
+        return url
+
     def list_objects(self, bucket: str, prefix: str = "", page_size: Optional[int] = None) -> Iterator[dict[str, Any]]:
         """Yield object metadata under a prefix, fetching additional pages automatically."""
         if not bucket:

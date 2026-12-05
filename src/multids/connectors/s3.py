@@ -176,6 +176,43 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         await self.write_bytes(data, self._bucket(ref), ref.key)
         return WriteResult(bytes_written=len(data))
 
+    async def list_buckets(self) -> list[str]:
+        """List all S3 bucket names accessible to this connector."""
+        self._require_client()
+        async with self._client_cm() as client:
+            response = await client.list_buckets()
+        return [b["Name"] for b in response.get("Buckets", [])]
+
+    async def generate_presigned_url(
+        self,
+        bucket: str,
+        key: str,
+        expiration: int = 3600,
+        method: str = "GET",
+    ) -> str:
+        """Generate a presigned URL for an S3 object.
+
+        Args:
+            bucket: S3 bucket name.
+            key: Object key.
+            expiration: URL expiration in seconds (default 3600).
+            method: HTTP method, ``"GET"`` or ``"PUT"`` (default ``"GET"``).
+
+        Returns:
+            A presigned URL string.
+        """
+        if not bucket or not key:
+            raise ValueError("bucket and key are required for generate_presigned_url")
+        self._require_client()
+        client_method = "get_object" if method.upper() == "GET" else "put_object"
+        async with self._client_cm() as client:
+            url = client.generate_presigned_url(
+                ClientMethod=client_method,
+                Params={"Bucket": bucket, "Key": key},
+                ExpiresIn=expiration,
+            )
+        return url
+
     async def list_object_page(
         self, prefix: ObjectRef = ObjectRef(""), *, cursor: Optional[str] = None, page_size: int = 1_000
     ) -> ObjectPage:
