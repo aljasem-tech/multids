@@ -1,7 +1,6 @@
 """multids package"""
 
 __all__ = [
-    "ai",
     "connectors",
     "contracts",
     "error_mapping",
