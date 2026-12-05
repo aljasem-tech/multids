@@ -1,0 +1,377 @@
+"""Configuration loading for multids connectors from YAML/JSON files and environment.
+
+Provides pydantic-based settings models for each connector backend, a unified
+config container, and helpers to load/save configuration and instantiate
+connectors from config sections.
+
+Environment variable substitution is supported in any string config value using
+the ``${VAR_NAME}`` syntax (optional ``${VAR_NAME:default}`` form).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+
+from .contracts import PoolConfig
+from .connectors.local import LocalConnector
+from .connectors.opensearch import OpenSearchConnector
+from .connectors.postgres import PostgreSQLConnector
+from .connectors.s3 import S3Connector
+from .connectors.sync.local import SyncLocalConnector
+from .connectors.sync.opensearch import SyncOpenSearchConnector
+from .connectors.sync.postgres import SyncPostgreSQLConnector
+from .connectors.sync.s3 import SyncS3Connector
+
+_ENV_SUB = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
+
+
+def _substitute_env(value: str) -> str:
+    """Replace ``${VAR}`` or ``${VAR:default}`` references in a string."""
+
+    def repl(match: re.Match[str]) -> str:
+        name = match.group(1)
+        default = match.group(2)
+        return os.environ.get(name, default if default is not None else "")
+
+    return _ENV_SUB.sub(repl, value)
+
+
+def _substitute_in_dict(data: Any) -> Any:
+    """Recursively substitute env vars in all string values of a mapping."""
+    if isinstance(data, dict):
+        return {k: _substitute_in_dict(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_substitute_in_dict(v) for v in data]
+    if isinstance(data, str):
+        return _substitute_env(data)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Connector settings models
+# ---------------------------------------------------------------------------
+
+
+class S3ConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.s3.S3Connector`."""
+
+    region_name: Optional[str] = None
+    endpoint_url: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
+    max_concurrency: int = 4
+    spill_to_disk_threshold: int = 32 * 1024 * 1024
+    enforce_min_part_size: bool = False
+    min_multipart_upload_size: int = 5 * 1024 * 1024
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 300.0
+
+
+class SyncS3ConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.s3.SyncS3Connector`."""
+
+    region_name: str = "eu-central-1"
+    aws_access_key_id: Optional[str] = None
+    aws_secret_access_key: Optional[str] = None
+    session_token: Optional[str] = None
+    profile_name: Optional[str] = None
+    endpoint_url: Optional[str] = None
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+
+
+class OpenSearchConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.opensearch.OpenSearchConnector`."""
+
+    base_url: str
+    api_key: Optional[str] = None
+    basic_auth_username: Optional[str] = None
+    basic_auth_password: Optional[str] = None
+    basic_auth: Optional[tuple[str, str]] = None
+    timeout: float = 30.0
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    pool_max_keepalive: int = 5
+    pool_keepalive_expiry: float = 30.0
+
+    @model_validator(mode="after")
+    def _build_basic_auth(self) -> "OpenSearchConnectorSettings":
+        if self.basic_auth is not None:
+            return self
+        if self.basic_auth_username and self.basic_auth_password:
+            object.__setattr__(self, "basic_auth", (self.basic_auth_username, self.basic_auth_password))
+        return self
+
+
+class SyncOpenSearchConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.opensearch.SyncOpenSearchConnector`."""
+
+    base_url: str
+    api_key: Optional[str] = None
+    basic_auth_username: Optional[str] = None
+    basic_auth_password: Optional[str] = None
+    basic_auth: Optional[tuple[str, str]] = None
+    timeout: float = 30.0
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+
+    @model_validator(mode="after")
+    def _build_basic_auth(self) -> "SyncOpenSearchConnectorSettings":
+        if self.basic_auth is not None:
+            return self
+        if self.basic_auth_username and self.basic_auth_password:
+            object.__setattr__(self, "basic_auth", (self.basic_auth_username, self.basic_auth_password))
+        return self
+
+
+class PostgreSQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.postgres.PostgreSQLConnector`."""
+
+    dsn: str
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 30.0
+
+
+class SyncPostgreSQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.postgres.SyncPostgreSQLConnector`."""
+
+    dsn: str
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+
+
+class LocalConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.local.LocalConnector`."""
+
+    base_path: Optional[str] = None
+
+
+class SyncLocalConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.local.LocalConnector`."""
+
+    base_path: Optional[str] = None
+
+
+# ---------------------------------------------------------------------------
+# Connector registry
+# ---------------------------------------------------------------------------
+
+
+ConnectorFactory = Callable[[dict[str, Any]], Any]
+
+
+class ConnectorConfig(BaseModel):
+    """A single connector configuration section.
+
+    Attributes
+    ----------
+    type:
+        Connector backend identifier (e.g. ``s3``, ``opensearch``, ``postgres``,
+        ``local``, ``sync.s3``, ``sync.opensearch``, ``sync.postgres``,
+        ``sync.local``).
+    settings:
+        Backend-specific settings passed to the connector constructor.
+    """
+
+    type: str
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class MultidsConfig(BaseModel):
+    """Top-level multids configuration.
+
+    Attributes
+    ----------
+    connectors:
+        Named connector configurations keyed by connector name.
+    """
+
+    connectors: dict[str, ConnectorConfig] = Field(default_factory=dict)
+
+
+#: Mapping from connector ``type`` to (async connector class, settings class).
+_ASYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
+    "s3": (S3Connector, S3ConnectorSettings),
+    "opensearch": (OpenSearchConnector, OpenSearchConnectorSettings),
+    "postgres": (PostgreSQLConnector, PostgreSQLConnectorSettings),
+    "local": (LocalConnector, LocalConnectorSettings),
+}
+
+#: Mapping from connector ``type`` to (sync connector class, settings class).
+_SYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
+    "sync.s3": (SyncS3Connector, SyncS3ConnectorSettings),
+    "sync.opensearch": (SyncOpenSearchConnector, SyncOpenSearchConnectorSettings),
+    "sync.postgres": (SyncPostgreSQLConnector, SyncPostgreSQLConnectorSettings),
+    "sync.local": (SyncLocalConnector, SyncLocalConnectorSettings),
+}
+
+
+def _normalize_settings(
+    connector_type: str,
+    settings: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate and normalize settings using the registered settings model."""
+    registry = {**_ASYNC_CONNECTOR_REGISTRY, **_SYNC_CONNECTOR_REGISTRY}
+    entry = registry.get(connector_type)
+    if entry is None:
+        raise ValueError(f"unknown connector type: {connector_type!r}")
+    _connector_cls, settings_cls = entry
+    validated = settings_cls(**settings)
+    return validated.model_dump()
+
+
+def _instantiate_connector(connector_type: str, settings: dict[str, Any]) -> Any:
+    """Create a connector instance from a type and validated settings dict."""
+    registry = {**_ASYNC_CONNECTOR_REGISTRY, **_SYNC_CONNECTOR_REGISTRY}
+    entry = registry.get(connector_type)
+    if entry is None:
+        raise ValueError(f"unknown connector type: {connector_type!r}")
+    connector_cls, _settings_cls = entry
+    # OpenSearch connectors accept ``basic_auth`` (a tuple), not the split
+    # ``basic_auth_username``/``basic_auth_password`` config fields.
+    settings.pop("basic_auth_username", None)
+    settings.pop("basic_auth_password", None)
+    # OpenSearch connectors accept ``pool_config`` (a PoolConfig), not the
+    # individual ``pool_max_keepalive``/``pool_keepalive_expiry`` config fields.
+    pool_max_keepalive = settings.pop("pool_max_keepalive", None)
+    pool_keepalive_expiry = settings.pop("pool_keepalive_expiry", None)
+    if pool_max_keepalive is not None or pool_keepalive_expiry is not None:
+        settings["pool_config"] = PoolConfig(
+            max_keepalive=pool_max_keepalive if pool_max_keepalive is not None else 5,
+            keepalive_expiry=pool_keepalive_expiry if pool_keepalive_expiry is not None else 30.0,
+        )
+    return connector_cls(**settings)
+
+
+# ---------------------------------------------------------------------------
+# Load / save
+# ---------------------------------------------------------------------------
+
+
+def load_config(path: str | Path) -> MultidsConfig:
+    """Load a multids configuration from a YAML or JSON file.
+
+    Environment variable references (``${VAR}`` / ``${VAR:default}``) in string
+    values are substituted from ``os.environ``.
+
+    Args:
+        path: Path to a ``.yaml``, ``.yml``, or ``.json`` config file.
+
+    Returns:
+        A validated :class:`MultidsConfig`.
+
+    Raises:
+        FileNotFoundError: If the file does not exist.
+        ValueError: If the file format is unsupported or config is invalid.
+    """
+    config_path = Path(path)
+    if not config_path.exists():
+        raise FileNotFoundError(f"config file not found: {config_path}")
+
+    suffix = config_path.suffix.lower()
+    if suffix in (".yaml", ".yml"):
+        with open(config_path, "r", encoding="utf-8") as f:
+            raw = yaml.safe_load(f) or {}
+    elif suffix == ".json":
+        with open(config_path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+    else:
+        raise ValueError(f"unsupported config file format: {suffix} (use .yaml, .yml, or .json)")
+
+    raw = _substitute_in_dict(raw)
+    return MultidsConfig(**raw)
+
+
+def save_config(config: MultidsConfig, path: str | Path, *, format: str = "yaml") -> None:
+    """Save a :class:`MultidsConfig` to a YAML or JSON file.
+
+    Args:
+        config: The configuration to save.
+        path: Output file path.
+        format: ``"yaml"`` or ``"json"`` (default ``"yaml"``).
+    """
+    config_path = Path(path)
+    data = config.model_dump(mode="json", exclude_none=True)
+    if format == "yaml":
+        with open(config_path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(data, f, sort_keys=False, default_flow_style=False)
+    elif format == "json":
+        with open(config_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    else:
+        raise ValueError(f"unsupported format: {format} (use 'yaml' or 'json')")
+
+
+# ---------------------------------------------------------------------------
+# Connector instantiation
+# ---------------------------------------------------------------------------
+
+
+def connector_from_config(config: MultidsConfig, name: str) -> Any:
+    """Instantiate a connector from a named config section.
+
+    Args:
+        config: A loaded :class:`MultidsConfig`.
+        name: Name of the connector section to instantiate.
+
+    Returns:
+        A connector instance.
+
+    Raises:
+        KeyError: If ``name`` is not present in the config.
+        ValueError: If the connector type is unknown or settings are invalid.
+    """
+    section = config.connectors.get(name)
+    if section is None:
+        raise KeyError(f"connector '{name}' not found in config")
+    normalized = _normalize_settings(section.type, section.settings)
+    return _instantiate_connector(section.type, normalized)
+
+
+def connector_from_config_section(
+    connector_type: str,
+    settings: Optional[dict[str, Any]] = None,
+) -> Any:
+    """Instantiate a connector directly from a type and settings dict.
+
+    Args:
+        connector_type: Connector backend identifier.
+        settings: Backend-specific constructor kwargs.
+
+    Returns:
+        A connector instance.
+    """
+    normalized = _normalize_settings(connector_type, settings or {})
+    return _instantiate_connector(connector_type, normalized)
+
+
+__all__ = [
+    "S3ConnectorSettings",
+    "SyncS3ConnectorSettings",
+    "OpenSearchConnectorSettings",
+    "SyncOpenSearchConnectorSettings",
+    "PostgreSQLConnectorSettings",
+    "SyncPostgreSQLConnectorSettings",
+    "LocalConnectorSettings",
+    "SyncLocalConnectorSettings",
+    "ConnectorConfig",
+    "MultidsConfig",
+    "load_config",
+    "save_config",
+    "connector_from_config",
+    "connector_from_config_section",
+]

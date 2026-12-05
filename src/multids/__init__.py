@@ -2,6 +2,7 @@
 
 __all__ = [
     "connectors",
+    "config",
     "contracts",
     "error_mapping",
     "errors",
