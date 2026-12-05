@@ -9,7 +9,7 @@ try:
 except ImportError:  # pragma: no cover - exercised in minimal installations
     aiofiles = None
 
-from ..contracts import ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ..contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
 from ..errors import ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector, Readable, Writable
 
@@ -25,6 +25,17 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
         if aiofiles is None:
             raise ConnectorDependencyError("aiofiles is required; install it with `pip install multids[local]`")
         self._base_path = Path(base_path) if base_path else None
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     def _resolve_path(self, path: str) -> Path:
         if not path:

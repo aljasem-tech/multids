@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any, AsyncIterable, AsyncIterator, Dict, Iterable, List, Mapping, Optional, cast
 
-from ..contracts import BulkWriteResult
+from ..contracts import BulkWriteResult, Capabilities
 from ..errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
@@ -60,6 +60,17 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         self._basic_auth = basic_auth
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=False,
+            upsert=True,
+        )
 
     def _auth_headers(self) -> Dict[str, str]:
         headers: Dict[str, str] = {}

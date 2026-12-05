@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
 
-from ...contracts import BulkWriteResult, SyncRecordReader, SyncRecordWriter
+from ...contracts import BulkWriteResult, Capabilities, SyncRecordReader, SyncRecordWriter
 from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
@@ -59,6 +59,17 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         self._basic_auth = basic_auth
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=False,
+            upsert=True,
+        )
 
     def _auth_headers(self) -> Dict[str, str]:
         headers: Dict[str, str] = {}

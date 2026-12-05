@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 from typing import Any, Iterable, Iterator, Mapping
 
-from ...contracts import BulkWriteResult, WriteResult
+from ...contracts import BulkWriteResult, Capabilities, WriteResult
 from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -66,6 +66,17 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         self._conn: Any = None
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=True,
+            upsert=False,
+        )
 
     def _get_conn(self) -> Any:
         """Return the psycopg2 connection, creating it on first use."""

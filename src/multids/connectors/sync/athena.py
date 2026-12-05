@@ -6,6 +6,7 @@ try:
 except ImportError:
     boto3 = None
 
+from ...contracts import Capabilities
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -46,6 +47,17 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
         self.telemetry = telemetry or Telemetry()
         self._session = boto3.Session(region_name=region_name)
         self._client = self._session.client("athena")
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=False,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     def close(self) -> None:
         if self._client:

@@ -106,3 +106,25 @@ class SyncRecordWriter(Protocol):
     def write_records(
         self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
     ) -> BulkWriteResult: ...
+
+
+@dataclass(frozen=True)
+class Capabilities:
+    """Static description of what operations a connector supports.
+
+    Callers inspect ``connector.capabilities`` before assuming an operation
+    is available, rather than catching ``NotImplementedError`` at runtime.
+    """
+
+    read: bool = False
+    """Read records/objects from the backend."""
+    write: bool = False
+    """Write records/objects to the backend."""
+    streaming: bool = False
+    """Stream results incrementally without loading everything into RAM."""
+    bulk_write: bool = False
+    """Efficiently write many records in a single batch."""
+    transactions: bool = False
+    """Group multiple operations into an atomic transaction."""
+    upsert: bool = False
+    """Insert-or-update semantics (dedup on conflict) for writes."""

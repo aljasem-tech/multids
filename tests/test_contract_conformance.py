@@ -11,22 +11,27 @@ from multids.connectors.athena import AthenaConnector
 from multids.connectors.local import LocalConnector
 from multids.connectors.mssql import MSSQLConnector
 from multids.connectors.opensearch import OpenSearchConnector
+from multids.connectors.postgres import PostgreSQLConnector
 from multids.connectors.s3 import S3Connector
 from multids.connectors.sql import MySQLConnector, SQLConnectorBase
 from multids.connectors.sync.athena import SyncAthenaConnector
 from multids.connectors.sync.local import SyncLocalConnector
 from multids.connectors.sync.mssql import SyncMSSQLConnector
+from multids.connectors.sync.opensearch import SyncOpenSearchConnector
+from multids.connectors.sync.postgres import SyncPostgreSQLConnector
 from multids.connectors.sync.s3 import SyncS3Connector
 from multids.connectors.sync.sql import SyncMySQLConnector, SyncSQLConnectorBase
 from multids.contracts import (
     AsyncObjectStorage,
     AsyncRecordReader,
     AsyncRecordWriter,
+    Capabilities,
     ObjectRef,
     SyncObjectStorage,
     SyncRecordReader,
     SyncRecordWriter,
 )
+from multids.errors import ConnectorDependencyError
 
 ASYNC_OBJECT_STORAGE = [LocalConnector, S3Connector]
 SYNC_OBJECT_STORAGE = [SyncLocalConnector, SyncS3Connector]
@@ -128,3 +133,112 @@ async def test_opensearch_close_is_idempotent():
     await connector.close()
     await connector.close()
     assert connector._client is None
+
+
+# Capability detection tests
+
+EXPECTED_CAPABILITIES = {
+    LocalConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    SyncLocalConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    S3Connector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    SyncS3Connector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    AthenaConnector: Capabilities(
+        read=True, write=False, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    SyncAthenaConnector: Capabilities(
+        read=True, write=False, streaming=True, bulk_write=False, transactions=False, upsert=False
+    ),
+    OpenSearchConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=False, upsert=True
+    ),
+    SyncOpenSearchConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=False, upsert=True
+    ),
+    SQLConnectorBase: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    MySQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    SyncSQLConnectorBase: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    SyncMySQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    PostgreSQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    SyncPostgreSQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    MSSQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+    SyncMSSQLConnector: Capabilities(
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+    ),
+}
+
+
+def test_capabilities_is_frozen_dataclass():
+    """Capabilities should be immutable (frozen dataclass)."""
+    caps = Capabilities(read=True, write=False)
+    assert caps.read is True
+    assert caps.write is False
+    assert caps.streaming is False
+    assert caps.bulk_write is False
+    assert caps.transactions is False
+    assert caps.upsert is False
+    with pytest.raises(AttributeError):
+        caps.read = False
+
+
+def _construct_connector(connector_cls):
+    """Construct a connector instance without requiring live services or optional drivers."""
+    if connector_cls in (LocalConnector, SyncLocalConnector):
+        return connector_cls()
+    if connector_cls in (S3Connector, SyncS3Connector):
+        return connector_cls()
+    if connector_cls in (AthenaConnector, SyncAthenaConnector):
+        return connector_cls(region_name="us-east-1")
+    if connector_cls in (OpenSearchConnector, SyncOpenSearchConnector):
+        return connector_cls("http://localhost:9200")
+    if connector_cls in (SQLConnectorBase, SyncSQLConnectorBase, MySQLConnector, SyncMySQLConnector):
+        return connector_cls("sqlite:///:memory:")
+    if connector_cls in (PostgreSQLConnector, SyncPostgreSQLConnector):
+        return connector_cls("postgresql://localhost:5432/db")
+    if connector_cls in (MSSQLConnector, SyncMSSQLConnector):
+        try:
+            return connector_cls()
+        except ConnectorDependencyError:
+            pytest.skip(f"{connector_cls.__name__} requires optional driver not installed")
+    raise AssertionError(f"unexpected connector class: {connector_cls}")
+
+
+@pytest.mark.parametrize("connector_cls, expected", EXPECTED_CAPABILITIES.items())
+def test_connector_capabilities_match_expected(connector_cls, expected):
+    """Every connector reports the expected capabilities."""
+    connector = _construct_connector(connector_cls)
+    assert connector.capabilities == expected
+
+
+def test_capabilities_are_accessible_without_network():
+    """capabilities should be a static property, not require a live connection."""
+    connector = LocalConnector()
+    caps = connector.capabilities
+    assert isinstance(caps, Capabilities)
+    assert caps.read is True
+
+    sync_connector = SyncLocalConnector()
+    sync_caps = sync_connector.capabilities
+    assert isinstance(sync_caps, Capabilities)
+    assert sync_caps.read is True

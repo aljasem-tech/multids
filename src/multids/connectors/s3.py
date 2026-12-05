@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
-from ..contracts import ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ..contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector, ContentHook, Readable, Writable
@@ -85,6 +85,17 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         self.spill_to_disk_threshold = max(spill_to_disk_threshold, self.part_size)
         # threshold before switching from single PUT to multipart upload
         self.min_multipart_upload_size = max(0, int(min_multipart_upload_size))
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     def _require_client(self) -> None:
         if self._session is None:

@@ -4,7 +4,7 @@ import asyncio
 from itertools import chain, islice
 from typing import Any, AsyncIterator, Iterable, Mapping, TypeVar
 
-from ..contracts import BulkWriteResult, WriteResult
+from ..contracts import BulkWriteResult, Capabilities, WriteResult
 from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -81,6 +81,17 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         self._engine = None
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=True,
+            upsert=False,
+        )
 
     def _get_engine(self) -> AsyncEngine:
         """Return the async engine, creating it (and importing the driver) on first use."""

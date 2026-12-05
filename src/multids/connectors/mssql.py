@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional, Sequence
 
-from ..contracts import BulkWriteResult, WriteResult
+from ..contracts import BulkWriteResult, Capabilities, WriteResult
 from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -61,6 +61,17 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             self._aioodbc = _aioodbc
         except Exception:
             self._aioodbc = None
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=True,
+            upsert=False,
+        )
 
     async def connect_pool(self, minsize: int = 1, maxsize: int = 10) -> None:
         if self._aioodbc is None:

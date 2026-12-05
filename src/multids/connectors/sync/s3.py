@@ -6,7 +6,7 @@ try:
 except ImportError:
     boto3 = None
 
-from ...contracts import ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ...contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, SyncReadable, SyncWritable
@@ -87,6 +87,17 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         if endpoint_url:
             client_kwargs["endpoint_url"] = endpoint_url
         self._client = self._session.client("s3", **client_kwargs)
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     def close(self) -> None:
         if self._client:

@@ -1,6 +1,6 @@
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
-from ...contracts import BulkWriteResult, WriteResult
+from ...contracts import BulkWriteResult, Capabilities, WriteResult
 from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -55,6 +55,17 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             raise ConnectorDependencyError(
                 "pyodbc is required for SyncMSSQLConnector. Install with `pip install multids[sync]`"
             )
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=True,
+            transactions=True,
+            upsert=False,
+        )
 
     def connect(self) -> None:  # noqa: C901
         if self._conn is not None:

@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
-from ...contracts import ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ...contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncReadable, SyncWritable
 
 
@@ -19,6 +19,17 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
 
     def ping(self) -> bool:
         return True
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=True,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     def _resolve_path(self, path: str) -> Path:
         p = Path(path)

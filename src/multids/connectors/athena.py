@@ -4,6 +4,7 @@ import asyncio
 from contextlib import AsyncExitStack
 from typing import Any, AsyncIterator, Dict, List, Optional
 
+from ..contracts import Capabilities
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -71,6 +72,17 @@ class AthenaConnector(AsyncConnectorContext, Connector):
             raise ConnectorDependencyError(
                 "aioboto3 is required for AthenaConnector; install it with `pip install multids[athena]`"
             ) from e
+
+    @property
+    def capabilities(self) -> Capabilities:
+        return Capabilities(
+            read=True,
+            write=False,
+            streaming=True,
+            bulk_write=False,
+            transactions=False,
+            upsert=False,
+        )
 
     async def _get_client(self):
         """Get or create the cached aioboto3 client."""
