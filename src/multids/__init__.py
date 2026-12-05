@@ -12,6 +12,6 @@ __all__ = [
     "telemetry",
     "workflows",
 ]
-__version__ = "1.0.0rc1"
+__version__ = "1.1.0"
 
 from . import interfaces  # re-exported for convenience

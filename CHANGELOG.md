@@ -7,6 +7,21 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-05
+
+### Added
+
+- **Connector capability detection:** `Capabilities` dataclass (`read`, `write`, `streaming`, `bulk_write`, `transactions`, `upsert`) exposed via `connector.capabilities` on all 14 built-in connectors (async + sync).
+- **Unified read/write API:** `read()`, `write()`, `bulk_write()`, `delete()`, `upsert()` on `Connector` and `SyncConnector` protocols, implemented across local, S3, Athena, OpenSearch, SQL, MySQL, PostgreSQL, and SQL Server connectors.
+- **Schema discovery + type conversion:** `discover_schema(target)` on all connectors with `SchemaDescription`/`SchemaField`; native→multids type mapping via `_map_sql_type()` (SQL) and `_map_opensearch_type()` (OpenSearch).
+- **Resumable transfer API:** `transfer()` in `multids.workflows` with batching, `FileCheckpointStore` JSON persistence, and `resume=True` to skip already-copied records after interruption.
+- **Pluggable connector architecture:** `PluginRegistry` + `ConnectorPlugin`, `multids.connectors` entry-point discovery, `register_connector` decorator, `get_connector`/`get_sync_connector`/`create_connector`/`create_sync_connector` factories; built-in connectors pre-registered.
+- **Connection pooling:** `PoolConfig`/`PoolStats` dataclasses; `pool_config` parameter and `pool_stats` property on SQL connectors (SQLAlchemy QueuePool) and OpenSearch connectors (httpx limits), async + sync.
+
+### Changed
+
+- Package version bumped to `1.1.0` (minor, backward-compatible additions).
+
 ## [1.0.0] - 2026-11-30
 
 First stable release. All Phase 1–5 exit criteria pass: contract conformance,

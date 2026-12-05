@@ -3,6 +3,7 @@
 [![Docs](https://github.com/aljasem-tech/multids/actions/workflows/docs.yml/badge.svg)](https://aljasem-tech.github.io/multids/)
 [![CI](https://github.com/aljasem-tech/multids/actions/workflows/ci.yml/badge.svg)](https://github.com/aljasem-tech/multids/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/multids)](https://pypi.org/project/multids/)
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/multids?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/multids)
 [![Python](https://img.shields.io/pypi/pyversions/multids)](https://pypi.org/project/multids/)
 [![License](https://img.shields.io/github/license/aljasem-tech/multids)](https://github.com/aljasem-tech/multids/blob/main/LICENSE)
 
