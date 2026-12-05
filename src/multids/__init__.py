@@ -13,8 +13,10 @@ __all__ = [
     "workflows",
     "transfer",
     "TransferResult",
+    "TransferCursor",
+    "stream_transfer",
 ]
 __version__ = "1.2.0"
 
 from . import interfaces  # re-exported for convenience
-from .workflows import TransferResult, transfer
+from .workflows import TransferCursor, TransferResult, stream_transfer, transfer
