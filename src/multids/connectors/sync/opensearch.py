@@ -556,7 +556,34 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         return WriteResult(items_written=1)
 
     def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
+        """Insert or update documents (OpenSearch ``_id`` dedup provides upsert semantics).
+
+        Kwargs
+        ------
+        upsert_mode : str
+            ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
+            OpenSearch always upserts on ``_id``; ``ignore`` raises ``ValueError``.
+        conflict_columns : list[str]
+            Ignored for OpenSearch (uses ``_id`` as the conflict key).
+        conflict_resolution : str
+            ``"latest_wins"`` (default) or ``"skip"``. ``skip`` raises
+            ``ValueError`` (not supported server-side).
+        """
+        upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
+        conflict_columns = kwargs.pop("conflict_columns", None)
+        conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        if kwargs:
+            raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
+        if upsert_mode not in ("insert_or_update", "replace", "ignore"):
+            raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
+        if upsert_mode == "ignore":
+            raise ValueError("OpenSearch does not support upsert_mode 'ignore'")
+        if conflict_resolution not in ("latest_wins", "skip"):
+            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        if conflict_resolution == "skip":
+            raise ValueError("OpenSearch does not support conflict_resolution 'skip'")
+        if conflict_columns:
+            raise ValueError("OpenSearch does not support conflict_columns (uses _id)")
         return self.bulk_write(target, records, **kwargs)
 
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:

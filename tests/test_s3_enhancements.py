@@ -7,7 +7,6 @@ import pytest
 from multids.connectors.s3 import S3Connector
 from multids.connectors.sync.s3 import SyncS3Connector
 
-
 # ---------------------------------------------------------------------------
 # Async: list_buckets
 # ---------------------------------------------------------------------------
@@ -96,7 +95,7 @@ async def test_generate_presigned_url_async_put():
     conn = S3Connector()
     client = _PresignedClient()
     conn._session = _PresignedSession(client)
-    url = await conn.generate_presigned_url("my-bucket", "my-key", method="PUT")
+    await conn.generate_presigned_url("my-bucket", "my-key", method="PUT")
     assert client.calls[0][0] == "put_object"
 
 

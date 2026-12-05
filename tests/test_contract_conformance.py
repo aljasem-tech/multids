@@ -169,28 +169,28 @@ EXPECTED_CAPABILITIES = {
         read=True, write=True, streaming=True, bulk_write=True, transactions=False, upsert=True
     ),
     SQLConnectorBase: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     MySQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     SyncSQLConnectorBase: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     SyncMySQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     PostgreSQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     SyncPostgreSQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     MSSQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
     SyncMSSQLConnector: Capabilities(
-        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=False
+        read=True, write=True, streaming=True, bulk_write=True, transactions=True, upsert=True
     ),
 }
 

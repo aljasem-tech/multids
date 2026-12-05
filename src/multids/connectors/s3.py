@@ -790,7 +790,34 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         return WriteResult(items_written=1)
 
     async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update records (S3 overwrites existing keys with same name)."""
+        """Insert or update records (S3 overwrites existing keys with same name).
+
+        Kwargs
+        ------
+        upsert_mode : str
+            ``"insert_or_update"`` or ``"replace"`` (both overwrite by key).
+            ``"ignore"`` is not supported server-side and raises ``ValueError``.
+        conflict_columns : list[str]
+            Ignored for S3 (uses object key as the conflict key).
+        conflict_resolution : str
+            ``"latest_wins"`` (default); ``"skip"`` is not supported server-side
+            and raises ``ValueError``.
+        """
+        upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
+        conflict_columns = kwargs.pop("conflict_columns", None)
+        conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        if kwargs:
+            raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
+        if upsert_mode not in ("insert_or_update", "replace", "ignore"):
+            raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
+        if upsert_mode == "ignore":
+            raise ValueError("S3 does not support upsert_mode 'ignore' without a preceding HEAD check")
+        if conflict_resolution not in ("latest_wins", "skip"):
+            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        if conflict_resolution == "skip":
+            raise ValueError("S3 does not support conflict_resolution 'skip'")
+        if conflict_columns:
+            raise ValueError("S3 does not support conflict_columns (uses object key)")
         return await self.bulk_write(target, records, **kwargs)
 
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:

@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
-from pathlib import Path
 
 import pytest
 import yaml
@@ -24,7 +21,6 @@ from multids.config import (
     load_config,
     save_config,
 )
-
 
 # ---------------------------------------------------------------------------
 # Settings models
@@ -182,13 +178,13 @@ def test_env_substitution_yaml(tmp_path, monkeypatch):
     monkeypatch.setenv("OS_API_KEY", "my-secret-key")
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
-        f"""
+        """
 connectors:
   os_main:
     type: opensearch
     settings:
-      base_url: ${{OS_BASE_URL}}
-      api_key: ${{OS_API_KEY}}
+      base_url: ${OS_BASE_URL}
+      api_key: ${OS_API_KEY}
 """,
         encoding="utf-8",
     )
@@ -276,32 +272,34 @@ def test_save_config_unsupported_format(tmp_path):
 
 def test_connector_from_config_section_s3():
     conn = connector_from_config_section("s3", {"region_name": "us-west-2"})
-    assert isinstance(conn, __import__("multids.connectors.s3", fromlist=["S3Connector"]).S3Connector)
+    s3_mod = __import__("multids.connectors.s3", fromlist=["S3Connector"])
+    assert isinstance(conn, s3_mod.S3Connector)
     assert conn._region == "us-west-2"
 
 
 def test_connector_from_config_section_opensearch():
     conn = connector_from_config_section("opensearch", {"base_url": "https://os.example.com"})
-    assert isinstance(conn, __import__("multids.connectors.opensearch", fromlist=["OpenSearchConnector"]).OpenSearchConnector)
+    os_mod = __import__("multids.connectors.opensearch", fromlist=["OpenSearchConnector"])
+    assert isinstance(conn, os_mod.OpenSearchConnector)
     assert conn._base == "https://os.example.com"
 
 
 def test_connector_from_config_section_postgres():
     conn = connector_from_config_section("postgres", {"dsn": "postgresql://localhost:5432/db"})
-    assert isinstance(conn, __import__("multids.connectors.postgres", fromlist=["PostgreSQLConnector"]).PostgreSQLConnector)
+    pg_mod = __import__("multids.connectors.postgres", fromlist=["PostgreSQLConnector"])
+    assert isinstance(conn, pg_mod.PostgreSQLConnector)
     assert conn._dsn == "postgresql://localhost:5432/db"
 
 
 def test_connector_from_config_section_local():
     conn = connector_from_config_section("local", {"base_path": "/tmp/data"})
-    assert isinstance(conn, __import__("multids.connectors.local", fromlist=["LocalConnector"]).LocalConnector)
+    local_mod = __import__("multids.connectors.local", fromlist=["LocalConnector"])
+    assert isinstance(conn, local_mod.LocalConnector)
 
 
 def test_connector_from_config_section_sync_s3():
     conn = connector_from_config_section("sync.s3", {"region_name": "eu-west-1"})
-    assert isinstance(
-        conn, __import__("multids.connectors.sync.s3", fromlist=["SyncS3Connector"]).SyncS3Connector
-    )
+    assert isinstance(conn, __import__("multids.connectors.sync.s3", fromlist=["SyncS3Connector"]).SyncS3Connector)
 
 
 def test_connector_from_config_section_sync_opensearch():
@@ -352,9 +350,7 @@ connectors:
     )
     cfg = load_config(cfg_path)
     conn = connector_from_config(cfg, "my_s3")
-    assert isinstance(
-        conn, __import__("multids.connectors.s3", fromlist=["S3Connector"]).S3Connector
-    )
+    assert isinstance(conn, __import__("multids.connectors.s3", fromlist=["S3Connector"]).S3Connector)
     assert conn._region == "us-east-1"
 
 

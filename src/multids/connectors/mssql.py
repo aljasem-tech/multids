@@ -71,7 +71,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             streaming=True,
             bulk_write=True,
             transactions=True,
-            upsert=False,
+            upsert=True,
         )
 
     async def connect_pool(self, minsize: int = 1, maxsize: int = 10) -> None:
@@ -276,9 +276,112 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         await self.execute(f"DELETE FROM {target} WHERE {where}", *params)
         return WriteResult(items_written=1)
 
-    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update records in ``target`` table (MSSQL MERGE not implemented; falls back to bulk_write)."""
-        return await self.bulk_write(target, records, **kwargs)
+    async def upsert(  # noqa: C901
+        self,
+        target: str,
+        records: Iterable[Mapping[str, Any]],
+        /,
+        **kwargs: Any,
+    ) -> BulkWriteResult:
+        """Insert or update records using MSSQL per-row UPDATE-then-INSERT.
+
+        Kwargs
+        ------
+        upsert_mode : str
+            ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
+            ``replace`` behaves like ``insert_or_update``.
+        conflict_columns : list[str]
+            Columns forming the unique/primary key. Defaults to discovered
+            primary key, or all columns if none found.
+        conflict_resolution : str
+            ``"latest_wins"`` (default) or ``"skip"``.
+        """
+        upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
+        conflict_columns = kwargs.pop("conflict_columns", None)
+        conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        if kwargs:
+            raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
+        if upsert_mode not in ("insert_or_update", "replace", "ignore"):
+            raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
+        if conflict_resolution not in ("latest_wins", "skip"):
+            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+
+        records_list: list[dict] = [dict(record) for record in records]
+        if not records_list:
+            return BulkWriteResult(items_written=0)
+
+        cols = list(records_list[0].keys())
+        if not conflict_columns:
+            schema = await self.discover_schema(target)
+            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+
+        non_key_cols = [c for c in cols if c not in conflict_columns]
+        pk_eq = " AND ".join(f"t.{c} = ?" for c in conflict_columns)
+        set_clause = ", ".join(f"t.{c} = ?" for c in non_key_cols)
+        insert_cols = ", ".join(cols)
+        insert_placeholders = ", ".join("?" for _ in cols)
+
+        written = 0
+
+        async def run() -> None:
+            nonlocal written
+            if self._pool is None:
+                await self.connect_pool()
+            try:
+                async with self._pool.acquire() as conn:
+                    async with conn.cursor() as cur:
+                        for record in records_list:
+                            values = [record[c] for c in cols]
+                            if upsert_mode == "ignore":
+                                # Just attempt insert; pyodbc will raise on conflict.
+                                # To truly ignore we check existence first.
+                                await cur.execute(
+                                    f"SELECT 1 FROM {target} WHERE {pk_eq}",
+                                    [record[c] for c in conflict_columns],
+                                )
+                                if await cur.fetchone():
+                                    written += 0
+                                    continue
+                                await cur.execute(
+                                    f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
+                                    values,
+                                )
+                                written += cur.rowcount or 0
+                            else:
+                                update_values = [record[c] for c in non_key_cols] + [
+                                    record[c] for c in conflict_columns
+                                ]
+                                await cur.execute(
+                                    f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
+                                    update_values,
+                                )
+                                if cur.rowcount and cur.rowcount > 0:
+                                    written += cur.rowcount
+                                else:
+                                    if conflict_resolution == "skip":
+                                        continue
+                                    await cur.execute(
+                                        f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
+                                        values,
+                                    )
+                                    written += cur.rowcount or 0
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_pyodbc_error(exc, operation="mssql.upsert") from exc
+
+        await run_operation(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="mssql.upsert",
+            telemetry=self.telemetry,
+            retry=False,
+            resource=target,
+        )
+        return BulkWriteResult(items_written=written)
 
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""

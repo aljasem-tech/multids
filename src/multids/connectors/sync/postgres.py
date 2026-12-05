@@ -76,7 +76,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             streaming=True,
             bulk_write=True,
             transactions=True,
-            upsert=False,
+            upsert=True,
         )
 
     def _get_conn(self) -> Any:
@@ -85,6 +85,11 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             self._conn = psycopg2.connect(self._dsn)
             self._conn.autocommit = False
         return self._conn
+
+    @staticmethod
+    def _quote_identifier(name: str) -> str:
+        """Quote a PostgreSQL identifier with double quotes."""
+        return f'"{name}"'
 
     def fetch_rows(self, query: str, params: Any = None) -> Iterator[dict]:
         """Stream rows from a query as dictionaries.
@@ -268,9 +273,98 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
         return WriteResult(items_written=1)
 
-    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update records (PostgreSQL ON CONFLICT not implemented; falls back to bulk_write)."""
-        return self.bulk_write(target, records, **kwargs)
+    def upsert(  # noqa: C901
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records using PostgreSQL ``ON CONFLICT``.
+
+        Kwargs
+        ------
+        upsert_mode : str
+            ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
+            ``replace`` behaves like ``insert_or_update``.
+        conflict_columns : list[str]
+            Columns forming the conflict target (unique/primary key).
+            Defaults to the discovered primary key, or all columns if none.
+        conflict_resolution : str
+            ``"latest_wins"`` (default) or ``"skip"``.
+        """
+        upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
+        conflict_columns = kwargs.pop("conflict_columns", None)
+        conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        if kwargs:
+            raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
+        if upsert_mode not in ("insert_or_update", "replace", "ignore"):
+            raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
+        if conflict_resolution not in ("latest_wins", "skip"):
+            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+
+        records_list: list[dict] = [dict(record) for record in records]
+        if not records_list:
+            return BulkWriteResult(items_written=0)
+
+        cols = list(records_list[0].keys())
+        if not conflict_columns:
+            schema = self.discover_schema(target)
+            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+
+        non_key_cols = [c for c in cols if c not in conflict_columns]
+        quoted_cols = [self._quote_identifier(c) for c in cols]
+        quoted_conflict = [self._quote_identifier(c) for c in conflict_columns]
+
+        def _build_insert() -> str:
+            placeholders = ", ".join(["%s"] * len(cols))
+            cols_sql = ", ".join(quoted_cols)
+            if upsert_mode == "ignore":
+                return (
+                    f"INSERT INTO {target} ({cols_sql}) VALUES ({placeholders}) "
+                    f"ON CONFLICT ({', '.join(quoted_conflict)}) DO NOTHING"
+                )
+            if conflict_resolution == "skip":
+                # Only update columns that are NULL in the existing row.
+                set_clauses = ", ".join(
+                    f"{self._quote_identifier(c)} = COALESCE("
+                    f"{self._quote_identifier(c)}, EXCLUDED.{self._quote_identifier(c)})"
+                    for c in non_key_cols
+                )
+            else:
+                set_clauses = ", ".join(
+                    f"{self._quote_identifier(c)} = EXCLUDED.{self._quote_identifier(c)}" for c in non_key_cols
+                )
+            return (
+                f"INSERT INTO {target} ({cols_sql}) VALUES ({placeholders}) "
+                f"ON CONFLICT ({', '.join(quoted_conflict)}) DO UPDATE SET {set_clauses}"
+            )
+
+        tuples = [tuple(r.get(col) for col in cols) for r in records_list]
+
+        def run() -> BulkWriteResult:
+            written = 0
+            try:
+                conn = self._get_conn()
+                with conn.cursor() as cur:
+                    cur.executemany(_build_insert(), tuples)
+                    written = cur.rowcount or 0
+                conn.commit()
+            except ConnectorDependencyError:
+                raise
+            except Exception as exc:
+                conn = self._conn
+                if conn is not None and not conn.closed:
+                    conn.rollback()
+                raise map_postgres_error(exc, operation="postgres.upsert") from exc
+            return BulkWriteResult(items_written=written)
+
+        written = run_operation_sync(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="postgres.upsert",
+            telemetry=self.telemetry,
+            retry=False,
+            resource=target,
+        )
+        return BulkWriteResult(items_written=written.items_written)
 
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""

@@ -101,7 +101,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             streaming=True,
             bulk_write=True,
             transactions=True,
-            upsert=False,
+            upsert=True,
         )
 
     @property
@@ -400,9 +400,119 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         await self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
         return WriteResult(items_written=1)
 
-    async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update records (SQL ON CONFLICT not implemented; falls back to bulk_write)."""
-        return await self.bulk_write(target, records, **kwargs)
+    async def upsert(  # noqa: C901
+        self,
+        target: str,
+        records: Iterable[Mapping[str, Any]],
+        /,
+        **kwargs: Any,
+    ) -> BulkWriteResult:
+        """Insert or update records using dialect-specific upsert syntax.
+
+        Kwargs
+        ------
+        upsert_mode : str
+            ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
+            MySQL uses ``ON DUPLICATE KEY UPDATE`` / ``ON DUPLICATE KEY IGNORE``;
+            SQLite uses ``INSERT OR REPLACE`` / ``INSERT OR IGNORE``.
+        conflict_columns : list[str]
+            Columns forming the unique/primary key. Defaults to discovered
+            primary key, or all columns if none found.
+        conflict_resolution : str
+            ``"latest_wins"`` (default) or ``"skip"``. ``skip`` keeps existing
+            non-key column values on conflict.
+        """
+        upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
+        conflict_columns = kwargs.pop("conflict_columns", None)
+        conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        if kwargs:
+            raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
+        if upsert_mode not in ("insert_or_update", "replace", "ignore"):
+            raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
+        if conflict_resolution not in ("latest_wins", "skip"):
+            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+
+        records_list: list[dict] = []
+        async for record in _aiter(records):
+            records_list.append(dict(record))
+        if not records_list:
+            return BulkWriteResult(items_written=0)
+
+        cols = list(records_list[0].keys())
+        if not conflict_columns:
+            schema = await self.discover_schema(target)
+            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+
+        is_mysql = "mysql" in self._url
+        quoted_cols = [self._quote_identifier(c) for c in cols]
+        non_key_cols = [c for c in cols if c not in conflict_columns]
+
+        if is_mysql:
+            if upsert_mode == "ignore":
+                sql = (
+                    f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
+                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                    f"ON DUPLICATE KEY IGNORE"
+                )
+            else:
+                if conflict_resolution == "skip":
+                    set_clauses = ", ".join(
+                        f"{self._quote_identifier(c)} = IFNULL("
+                        f"{self._quote_identifier(c)}, VALUES({self._quote_identifier(c)}))"
+                        for c in non_key_cols
+                    )
+                else:
+                    set_clauses = ", ".join(
+                        f"{self._quote_identifier(c)} = VALUES({self._quote_identifier(c)})" for c in non_key_cols
+                    )
+                sql = (
+                    f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
+                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                    f"ON DUPLICATE KEY UPDATE {set_clauses}"
+                )
+        else:
+            # SQLite
+            if upsert_mode == "ignore":
+                sql = (
+                    f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) "
+                    f"VALUES ({', '.join(f':{c}' for c in cols)})"
+                )
+            else:
+                # insert_or_update and replace both map to INSERT OR REPLACE
+                # in SQLite (no native ON CONFLICT upsert without a unique key)
+                sql = (
+                    f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) "
+                    f"VALUES ({', '.join(f':{c}' for c in cols)})"
+                )
+
+        tuples = [tuple(r.get(col) for col in cols) for r in records_list]
+        param_dicts = [dict(zip(cols, tup)) for tup in tuples]
+
+        async def run() -> BulkWriteResult:
+            engine = self._get_engine()
+            written = 0
+            try:
+                async with engine.begin() as conn:  # type: ignore
+                    for params in param_dicts:
+                        result = await conn.execute(text(sql), params)
+                        written += result.rowcount or 0
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_sqlalchemy_error(exc, operation="sql.upsert") from exc
+            return BulkWriteResult(items_written=written)
+
+        return await run_operation(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="sql.upsert",
+            telemetry=self.telemetry,
+            retry=False,
+            resource=target,
+        )
 
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""

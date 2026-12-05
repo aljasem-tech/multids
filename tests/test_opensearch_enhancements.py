@@ -7,7 +7,6 @@ import pytest
 from multids.connectors.opensearch import OpenSearchConnector
 from multids.connectors.sync.opensearch import SyncOpenSearchConnector
 
-
 # ---------------------------------------------------------------------------
 # Query DSL helpers (async)
 # ---------------------------------------------------------------------------
@@ -19,15 +18,11 @@ def test_build_match_all_async():
 
 def test_build_term_query_async():
     assert OpenSearchConnector.build_term_query("user_id", 42) == {"query": {"term": {"user_id": 42}}}
-    assert OpenSearchConnector.build_term_query("status", "active") == {
-        "query": {"term": {"status": "active"}}
-    }
+    assert OpenSearchConnector.build_term_query("status", "active") == {"query": {"term": {"status": "active"}}}
 
 
 def test_build_match_query_async():
-    assert OpenSearchConnector.build_match_query("name", "john") == {
-        "query": {"match": {"name": "john"}}
-    }
+    assert OpenSearchConnector.build_match_query("name", "john") == {"query": {"match": {"name": "john"}}}
 
 
 def test_build_range_query_async():
@@ -38,9 +33,7 @@ def test_build_range_query_async():
         "query": {"range": {"created_at": {"gt": "2024-01-01"}}}
     }
     # Partial range
-    assert OpenSearchConnector.build_range_query("score", gte=0) == {
-        "query": {"range": {"score": {"gte": 0}}}
-    }
+    assert OpenSearchConnector.build_range_query("score", gte=0) == {"query": {"range": {"score": {"gte": 0}}}}
 
 
 def test_build_bool_query_async():
@@ -178,9 +171,7 @@ def test_build_term_query_sync():
 
 
 def test_build_match_query_sync():
-    assert SyncOpenSearchConnector.build_match_query("name", "john") == {
-        "query": {"match": {"name": "john"}}
-    }
+    assert SyncOpenSearchConnector.build_match_query("name", "john") == {"query": {"match": {"name": "john"}}}
 
 
 def test_build_range_query_sync():

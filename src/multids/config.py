@@ -19,7 +19,6 @@ from typing import Any, Callable, Optional
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
-from .contracts import PoolConfig
 from .connectors.local import LocalConnector
 from .connectors.opensearch import OpenSearchConnector
 from .connectors.postgres import PostgreSQLConnector
@@ -28,6 +27,7 @@ from .connectors.sync.local import SyncLocalConnector
 from .connectors.sync.opensearch import SyncOpenSearchConnector
 from .connectors.sync.postgres import SyncPostgreSQLConnector
 from .connectors.sync.s3 import SyncS3Connector
+from .contracts import PoolConfig
 
 _ENV_SUB = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
 

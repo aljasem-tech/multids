@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from typing import (
     Any,
     AsyncIterable,
@@ -195,3 +196,29 @@ class SchemaDescription:
     """Ordered fields in the schema."""
     primary_key: tuple[str, ...] = ()
     """Primary key field names, if any."""
+
+
+class UpsertMode(str, Enum):
+    """How to handle records that conflict with existing data on upsert.
+
+    ``INSERT_OR_UPDATE``: insert new records, update existing ones on conflict.
+    ``REPLACE``: replace the entire existing record for conflicting keys.
+    ``IGNORE``: skip records that would conflict without erroring.
+    """
+
+    INSERT_OR_UPDATE = "insert_or_update"
+    REPLACE = "replace"
+    IGNORE = "ignore"
+
+
+class ConflictResolution(str, Enum):
+    """How to resolve field-level conflicts when updating an existing record.
+
+    ``LATEST_WINS``: the incoming record's values overwrite existing values.
+    ``CUSTOM``: a caller-supplied callback resolves the conflict.
+    ``SKIP``: do not modify fields that already have a value on conflict.
+    """
+
+    LATEST_WINS = "latest_wins"
+    CUSTOM = "custom"
+    SKIP = "skip"

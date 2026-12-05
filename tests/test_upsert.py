@@ -1,0 +1,361 @@
+"""Tests for upsert/conflict resolution strategies (Phase 4)."""
+
+from __future__ import annotations
+
+import pytest
+
+from multids.connectors.opensearch import OpenSearchConnector
+from multids.connectors.postgres import PostgreSQLConnector
+from multids.connectors.sql import SQLConnectorBase
+from multids.connectors.sync.opensearch import SyncOpenSearchConnector
+from multids.connectors.sync.postgres import SyncPostgreSQLConnector
+from multids.connectors.sync.sql import SyncSQLConnectorBase
+from multids.contracts import BulkWriteResult, ConflictResolution, UpsertMode
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+
+
+def test_upsert_modes():
+    assert UpsertMode.INSERT_OR_UPDATE == "insert_or_update"
+    assert UpsertMode.REPLACE == "replace"
+    assert UpsertMode.IGNORE == "ignore"
+
+
+def test_conflict_resolutions():
+    assert ConflictResolution.LATEST_WINS == "latest_wins"
+    assert ConflictResolution.CUSTOM == "custom"
+    assert ConflictResolution.SKIP == "skip"
+
+
+# ---------------------------------------------------------------------------
+# PostgreSQL upsert (async) - validates SQL generation via mock pool
+# ---------------------------------------------------------------------------
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __len__(self):
+        return len(self._rows)
+
+
+class _FakeConn:
+    def __init__(self):
+        self.statements = []
+
+    async def prepare(self, stmt):
+        self.statements.append(stmt)
+        return self
+
+    async def fetch(self, *args):
+        return [1]
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _FakePool:
+    def __init__(self):
+        self.conn = _FakeConn()
+
+    def acquire(self):
+        return self.conn
+
+
+@pytest.mark.asyncio
+async def test_postgres_upsert_insert_or_update():
+    conn = PostgreSQLConnector("postgresql://localhost:5432/db")
+    conn._pool = _FakePool()
+    records = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+    result = await conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
+    assert isinstance(result, BulkWriteResult)
+    assert result.items_written == 2
+    stmt = conn._pool.conn.statements[0]
+    assert "ON CONFLICT" in stmt
+    assert "DO UPDATE SET" in stmt
+    assert '"name" = EXCLUDED."name"' in stmt
+
+
+@pytest.mark.asyncio
+async def test_postgres_upsert_ignore():
+    conn = PostgreSQLConnector("postgresql://localhost:5432/db")
+    conn._pool = _FakePool()
+    records = [{"id": 1, "name": "a"}]
+    await conn.upsert("users", records, upsert_mode="ignore", conflict_columns=["id"])
+    stmt = conn._pool.conn.statements[0]
+    assert "DO NOTHING" in stmt
+
+
+@pytest.mark.asyncio
+async def test_postgres_upsert_skip():
+    conn = PostgreSQLConnector("postgresql://localhost:5432/db")
+    conn._pool = _FakePool()
+    records = [{"id": 1, "name": "a"}]
+    await conn.upsert(
+        "users", records, upsert_mode="insert_or_update", conflict_resolution="skip", conflict_columns=["id"]
+    )
+    stmt = conn._pool.conn.statements[0]
+    assert "COALESCE(" in stmt
+
+
+@pytest.mark.asyncio
+async def test_postgres_upsert_empty():
+    conn = PostgreSQLConnector("postgresql://localhost:5432/db")
+    result = await conn.upsert("users", [])
+    assert result.items_written == 0
+
+
+@pytest.mark.asyncio
+async def test_postgres_upsert_invalid_mode():
+    conn = PostgreSQLConnector("postgresql://localhost:5432/db")
+    with pytest.raises(ValueError, match="invalid upsert_mode"):
+        await conn.upsert("users", [{"id": 1}], upsert_mode="bogus")
+
+
+# ---------------------------------------------------------------------------
+# SQL connector upsert (async) - validates SQL generation via mock engine
+# ---------------------------------------------------------------------------
+
+
+class _FakeSyncResult:
+    def __init__(self, rowcount):
+        self.rowcount = rowcount
+
+
+class _FakeAsyncConn:
+    def __init__(self):
+        self.statements = []
+
+    async def execute(self, stmt, params=None):
+        self.statements.append((str(stmt), params))
+        return _FakeSyncResult(1)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+
+class _FakeAsyncEngine:
+    def __init__(self):
+        self.conn = _FakeAsyncConn()
+
+    def begin(self):
+        return self.conn
+
+    def connect(self):
+        return self.conn
+
+
+@pytest.mark.asyncio
+async def test_sql_upsert_mysql():
+    conn = SQLConnectorBase("mysql+asyncmy://user:pass@localhost/db")
+    conn._engine = _FakeAsyncEngine()
+    records = [{"id": 1, "name": "a"}]
+    result = await conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
+    assert result.items_written == 1
+    stmt = conn._engine.conn.statements[0][0]
+    assert "ON DUPLICATE KEY UPDATE" in stmt
+
+
+@pytest.mark.asyncio
+async def test_sql_upsert_sqlite():
+    conn = SQLConnectorBase("sqlite+aiosqlite:///./test.db")
+    conn._engine = _FakeAsyncEngine()
+    records = [{"id": 1, "name": "a"}]
+    result = await conn.upsert("users", records, upsert_mode="replace", conflict_columns=["id"])
+    assert result.items_written == 1
+    stmt = conn._engine.conn.statements[0][0]
+    assert "INSERT OR REPLACE" in stmt
+
+
+@pytest.mark.asyncio
+async def test_sql_upsert_invalid_mode():
+    conn = SQLConnectorBase("sqlite+aiosqlite:///./test.db")
+    with pytest.raises(ValueError, match="invalid upsert_mode"):
+        await conn.upsert("users", [{"id": 1}], upsert_mode="bogus")
+
+
+# ---------------------------------------------------------------------------
+# OpenSearch upsert validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_opensearch_upsert_ignore_raises():
+    conn = OpenSearchConnector("http://localhost:9200")
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        await conn.upsert("idx", [{"_id": 1, "name": "a"}], upsert_mode="ignore")
+
+
+def test_sync_opensearch_upsert_ignore_raises():
+    conn = SyncOpenSearchConnector("http://localhost:9200")
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        conn.upsert("idx", [{"_id": 1, "name": "a"}], upsert_mode="ignore")
+
+
+# ---------------------------------------------------------------------------
+# S3 upsert validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_s3_upsert_ignore_raises():
+    from multids.connectors.s3 import S3Connector
+
+    conn = S3Connector()
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        await conn.upsert("bucket", [{"key": "k", "data": b"x"}], upsert_mode="ignore")
+
+
+def test_sync_s3_upsert_ignore_raises():
+    from multids.connectors.sync.s3 import SyncS3Connector
+
+    conn = SyncS3Connector()
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        conn.upsert("bucket", [{"key": "k", "data": b"x"}], upsert_mode="ignore")
+
+
+# ---------------------------------------------------------------------------
+# Local upsert validation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_local_upsert_ignore_raises():
+    from multids.connectors.local import LocalConnector
+
+    conn = LocalConnector.__new__(LocalConnector)
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        await conn.upsert("dir", [{"key": "k", "data": b"x"}], upsert_mode="ignore")
+
+
+def test_sync_local_upsert_ignore_raises():
+    from multids.connectors.sync.local import SyncLocalConnector
+
+    conn = SyncLocalConnector.__new__(SyncLocalConnector)
+    with pytest.raises(ValueError, match="does not support upsert_mode 'ignore'"):
+        conn.upsert("dir", [{"key": "k", "data": b"x"}], upsert_mode="ignore")
+
+
+# ---------------------------------------------------------------------------
+# Sync PostgreSQL upsert
+# ---------------------------------------------------------------------------
+
+
+class _FakeSyncPgCursor:
+    def __init__(self):
+        self.rowcount = 2
+        self.executed = []
+
+    def executemany(self, stmt, params):
+        self.executed.append((stmt, params))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeSyncPgConn:
+    def __init__(self):
+        self._cursor_obj = _FakeSyncPgCursor()
+        self.closed = False
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self):
+        return self._cursor_obj
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+
+def test_sync_postgres_upsert():
+    conn = SyncPostgreSQLConnector("postgresql://localhost:5432/db")
+    conn._conn = _FakeSyncPgConn()
+    records = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
+    result = conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
+    assert result.items_written == 2
+    stmt = conn._conn.cursor().executed[0][0]
+    assert "ON CONFLICT" in stmt
+    assert "DO UPDATE SET" in stmt
+
+
+def test_sync_postgres_upsert_invalid_mode():
+    conn = SyncPostgreSQLConnector("postgresql://localhost:5432/db")
+    with pytest.raises(ValueError, match="invalid upsert_mode"):
+        conn.upsert("users", [{"id": 1}], upsert_mode="bogus")
+
+
+# ---------------------------------------------------------------------------
+# Sync SQL upsert
+# ---------------------------------------------------------------------------
+
+
+class _FakeSyncSQLResult:
+    def __init__(self, rowcount):
+        self.rowcount = rowcount
+
+
+class _FakeSyncSQLConn:
+    def __init__(self):
+        self.statements = []
+
+    def execute(self, stmt, params=None):
+        self.statements.append((str(stmt), params))
+        return _FakeSyncSQLResult(1)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _FakeSyncSQLEngine:
+    def __init__(self):
+        self.conn = _FakeSyncSQLConn()
+
+    def begin(self):
+        return self.conn
+
+    def connect(self):
+        return self.conn
+
+
+def test_sync_sql_upsert_mysql():
+    conn = SyncSQLConnectorBase("mysql+pymysql://user:pass@localhost/db")
+    conn._engine = _FakeSyncSQLEngine()
+    records = [{"id": 1, "name": "a"}]
+    result = conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
+    assert result.items_written == 1
+    stmt = conn._engine.conn.statements[0][0]
+    assert "ON DUPLICATE KEY UPDATE" in stmt
+
+
+def test_sync_sql_upsert_sqlite_ignore():
+    conn = SyncSQLConnectorBase("sqlite:///./test.db")
+    conn._engine = _FakeSyncSQLEngine()
+    records = [{"id": 1, "name": "a"}]
+    result = conn.upsert("users", records, upsert_mode="ignore", conflict_columns=["id"])
+    assert result.items_written == 1
+    stmt = conn._engine.conn.statements[0][0]
+    assert "INSERT OR IGNORE" in stmt
+
+
+def test_sync_sql_upsert_invalid_mode():
+    conn = SyncSQLConnectorBase("sqlite:///./test.db")
+    with pytest.raises(ValueError, match="invalid upsert_mode"):
+        conn.upsert("users", [{"id": 1}], upsert_mode="bogus")
