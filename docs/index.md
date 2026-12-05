@@ -32,6 +32,7 @@ asyncio.run(main())
 
 - [Data workflows](workflows.md) — copy and transform data between connectors without buffering
 - [Reliability & Observability](observability.md) — retries, timeouts, telemetry, and the error hierarchy
+- [Migration Guide](migration.md) — upgrading to multids 2.0.0
 - [API reference](api.md) — method signatures, errors, contracts, and the sync connector table
 - [Support & Compatibility](support.md) — Python versions, extras, CI coverage, and benchmark baselines
 
