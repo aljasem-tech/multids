@@ -6,6 +6,7 @@ __all__ = [
     "contracts",
     "error_mapping",
     "errors",
+    "health",
     "interfaces",
     "plugins",
     "reliability",
