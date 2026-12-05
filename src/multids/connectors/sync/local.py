@@ -1,8 +1,15 @@
 import json
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Iterable, Mapping, Optional
 
-from ...contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    ObjectInfo,
+    ObjectPage,
+    ObjectRef,
+    WriteResult,
+)
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncReadable, SyncWritable
 
 
@@ -136,3 +143,46 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
     def delete_object_ref(self, ref: ObjectRef) -> WriteResult:
         self.delete_object(ref.key)
         return WriteResult(items_written=1)
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Read data from ``target`` (file path). Returns bytes."""
+        return self.read_bytes(target)
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write ``data`` to ``target`` (file path). Returns a :class:`WriteResult`."""
+        if isinstance(data, bytes):
+            self.write_bytes(data, target)
+        elif isinstance(data, str):
+            self.write_bytes(data.encode("utf-8"), target)
+        else:
+            self.write_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), target)
+        return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Write multiple records as files under ``target`` directory."""
+        count = 0
+        for record in records:
+            key = str(record.get("key", record.get("id", count)))
+            data = record.get("data", record)
+            if isinstance(data, bytes):
+                self.write_bytes(data, key)
+            elif isinstance(data, str):
+                self.write_bytes(data.encode("utf-8"), key)
+            else:
+                payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                self.write_bytes(payload, key)
+            count += 1
+        return BulkWriteResult(items_written=count)
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the object identified by ``id`` under ``target``."""
+        self.delete_object(id)
+        return WriteResult(items_written=1)
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records (overwrites existing files)."""
+        return self.bulk_write(target, records, **kwargs)

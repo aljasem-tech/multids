@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Iterator, Optional, Protocol, TypedDict, runtime_checkable
+from typing import Any, AsyncIterator, Iterable, Iterator, Mapping, Optional, Protocol, TypedDict, runtime_checkable
+
+from .contracts import BulkWriteResult, WriteResult
 
 DataChunk = bytes
 AsyncByteIterator = AsyncIterator[DataChunk]
@@ -49,6 +51,34 @@ class Connector(Protocol):
     async def ping(self) -> bool:
         """Optional quick health check; return True if the connector is responsive."""
         ...
+
+    async def read(self, target: str, /, **params: Any) -> Any:
+        """Read data from ``target``.
+
+        Returns bytes for object-storage connectors, or an async iterator of
+        record mappings for record connectors.
+        """
+        raise NotImplementedError
+
+    async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write ``data`` to ``target``. Returns a :class:`WriteResult`."""
+        raise NotImplementedError
+
+    async def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Efficiently write many ``records`` to ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
+
+    async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the record/object identified by ``id`` under ``target``. Returns a :class:`WriteResult`."""
+        raise NotImplementedError
+
+    async def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
 
 
 class AsyncConnectorContext:
@@ -126,6 +156,34 @@ class SyncConnector(Protocol):
     def ping(self) -> bool:
         """Optional quick health check."""
         ...
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Read data from ``target``.
+
+        Returns bytes for object-storage connectors, or an iterator of
+        record mappings for record connectors.
+        """
+        raise NotImplementedError
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write ``data`` to ``target``. Returns a :class:`WriteResult`."""
+        raise NotImplementedError
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Efficiently write many ``records`` to ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the record/object identified by ``id`` under ``target``. Returns a :class:`WriteResult`."""
+        raise NotImplementedError
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update ``records`` under ``target``. Returns a :class:`BulkWriteResult`."""
+        raise NotImplementedError
 
 
 class SyncConnectorContext:

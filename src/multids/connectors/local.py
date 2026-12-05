@@ -2,14 +2,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Iterable, Mapping, Optional
 
 try:
     import aiofiles
 except ImportError:  # pragma: no cover - exercised in minimal installations
     aiofiles = None
 
-from ..contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    ObjectInfo,
+    ObjectPage,
+    ObjectRef,
+    WriteResult,
+)
 from ..errors import ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector, Readable, Writable
 
@@ -74,8 +81,51 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
             await f.write(data)
 
     # Backwards-compatible aliases for the original local connector API.
-    read = read_stream
-    write = write_stream
+    read_stream = read_stream
+    write_stream = write_stream
+
+    async def read(self, target: str, /, **params: Any) -> Any:
+        """Read data from ``target`` (file path). Returns bytes."""
+        return await self.read_bytes(target)
+
+    async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write ``data`` to ``target`` (file path). Returns a :class:`WriteResult`."""
+        if isinstance(data, bytes):
+            await self.write_bytes(data, target)
+        elif isinstance(data, str):
+            await self.write_bytes(data.encode("utf-8"), target)
+        else:
+            await self.write_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"), target)
+        return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
+
+    async def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Write multiple records as files under ``target`` directory."""
+        count = 0
+        for record in records:
+            key = str(record.get("key", record.get("id", count)))
+            data = record.get("data", record)
+            if isinstance(data, bytes):
+                await self.write_bytes(data, key)
+            elif isinstance(data, str):
+                await self.write_bytes(data.encode("utf-8"), key)
+            else:
+                payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                await self.write_bytes(payload, key)
+            count += 1
+        return BulkWriteResult(items_written=count)
+
+    async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the object identified by ``id`` under ``target``."""
+        await self.delete_object(id)
+        return WriteResult(items_written=1)
+
+    async def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records (overwrites existing files)."""
+        return await self.bulk_write(target, records, **kwargs)
 
     async def read_json(self, path: str) -> Any:
         """Read a JSON file and return the parsed object."""

@@ -1,12 +1,19 @@
 import json
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Iterable, Mapping, Optional
 
 try:
     import boto3
 except ImportError:
     boto3 = None
 
-from ...contracts import Capabilities, ObjectInfo, ObjectPage, ObjectRef, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    ObjectInfo,
+    ObjectPage,
+    ObjectRef,
+    WriteResult,
+)
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, SyncReadable, SyncWritable
@@ -364,3 +371,52 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
 
         content = json.dumps(data, ensure_ascii=False, indent=indent)
         self.write_bytes(content.encode("utf-8"), bucket, key)
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Read data from ``target`` (S3 object key). Returns bytes."""
+        bucket = params.pop("bucket", None)
+        if not bucket:
+            raise ValueError("bucket is required for SyncS3Connector.read")
+        return self.read_bytes(bucket, target)
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write ``data`` to ``target`` (S3 object key). Returns a :class:`WriteResult`."""
+        bucket = kwargs.pop("bucket", None)
+        if not bucket:
+            raise ValueError("bucket is required for SyncS3Connector.write")
+        if isinstance(data, str):
+            data = data.encode("utf-8")
+        self.write_bytes(data, bucket, target)
+        return WriteResult(bytes_written=len(data))
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Write multiple records as S3 objects under ``target`` prefix."""
+        bucket = kwargs.pop("bucket", None)
+        if not bucket:
+            raise ValueError("bucket is required for SyncS3Connector.bulk_write")
+        prefix = target.rstrip("/") + "/" if target else ""
+        count = 0
+        for record in records:
+            key = prefix + str(record.get("key", record.get("id", count)))
+            data = record.get("data", record)
+            if isinstance(data, str):
+                data = data.encode("utf-8")
+            elif not isinstance(data, bytes):
+                data = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.write_bytes(data, bucket, key)
+            count += 1
+        return BulkWriteResult(items_written=count)
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the object identified by ``id`` in ``target`` bucket."""
+        bucket = kwargs.pop("bucket", None) or target
+        self.delete_object(bucket, id)
+        return WriteResult(items_written=1)
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records (S3 overwrites existing keys with same name)."""
+        return self.bulk_write(target, records, **kwargs)

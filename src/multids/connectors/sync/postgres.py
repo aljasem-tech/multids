@@ -245,3 +245,32 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             return True
         except Exception:
             return False
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Stream query results as record mappings."""
+        yield from self.fetch_rows(target, **params)
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write a single record to ``target`` table."""
+        if isinstance(data, Mapping):
+            data = [data]
+        result = self.write_records(target, data, **kwargs)
+        return WriteResult(items_written=result.items_written)
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Bulk-write records to ``target`` table via COPY."""
+        return self.write_records(target, records, **kwargs)
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the record identified by ``id`` from ``target``."""
+        where = kwargs.pop("where", "id = %s")
+        self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
+        return WriteResult(items_written=1)
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records (PostgreSQL ON CONFLICT not implemented; falls back to bulk_write)."""
+        return self.bulk_write(target, records, **kwargs)

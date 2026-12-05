@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Any, AsyncIterable, AsyncIterator, Dict, Iterable, List, Mapping, Optional, cast
 
-from ..contracts import BulkWriteResult, Capabilities
+from ..contracts import BulkWriteResult, Capabilities, WriteResult
 from ..errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
@@ -390,3 +390,41 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+
+    async def read(self, target: str, /, **params: Any) -> Any:
+        """Stream search hits from ``target`` index."""
+        body = params.pop("body", {"query": {"match_all": {}}})
+        async for hit in self.scroll(target, body, **params):
+            yield hit
+
+    async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Index a single document into ``target`` index."""
+        doc_id = kwargs.pop("id", None)
+        if doc_id:
+            await self.index_doc(target, data, id=doc_id)
+        else:
+            await self.index_doc(target, data)
+        return WriteResult(items_written=1)
+
+    async def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Bulk-index documents into ``target`` index."""
+        result = await self.bulk_index(target, [dict(r) for r in records], **kwargs)
+        return BulkWriteResult(items_written=len(result))
+
+    async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete document ``id`` from ``target`` index."""
+        await self._request(
+            "DELETE",
+            f"/{target}/_doc/{id}",
+            headers=self._auth_headers(),
+            **self._auth_kwargs(),
+        )
+        return WriteResult(items_written=1)
+
+    async def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
+        return await self.bulk_write(target, records, **kwargs)

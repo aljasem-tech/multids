@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
 
-from ...contracts import BulkWriteResult, Capabilities, SyncRecordReader, SyncRecordWriter
+from ...contracts import BulkWriteResult, Capabilities, SyncRecordReader, SyncRecordWriter, WriteResult
 from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
@@ -353,3 +353,40 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         if self._client is not None:
             self._client.close()
             self._client = None
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Stream search hits from ``target`` index."""
+        body = params.pop("body", {"query": {"match_all": {}}})
+        yield from self.stream_records(target, body=body, **params)
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Index a single document into ``target`` index."""
+        doc_id = kwargs.pop("id", None)
+        if doc_id:
+            self.index_doc(target, data, id=doc_id)
+        else:
+            self.index_doc(target, data)
+        return WriteResult(items_written=1)
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Bulk-index documents into ``target`` index."""
+        result = self.bulk_index(target, [dict(r) for r in records], **kwargs)
+        return BulkWriteResult(items_written=len(result))
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete document ``id`` from ``target`` index."""
+        self._request(
+            "DELETE",
+            f"/{target}/_doc/{id}",
+            headers=self._auth_headers(),
+            **self._auth_kwargs(),
+        )
+        return WriteResult(items_written=1)
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update documents (OpenSearch _id dedup provides upsert semantics)."""
+        return self.bulk_write(target, records, **kwargs)

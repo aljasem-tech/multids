@@ -1,12 +1,12 @@
 import time
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
 
 try:
     import boto3
 except ImportError:
     boto3 = None
 
-from ...contracts import Capabilities
+from ...contracts import BulkWriteResult, Capabilities, WriteResult
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
@@ -197,3 +197,27 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
 
     def fetch_all(self, sql: str, database: Optional[str] = None) -> List[Dict[str, Any]]:
         return list(self.query_stream(sql, database=database))
+
+    def read(self, target: str, /, **params: Any) -> Any:
+        """Stream query results as record mappings."""
+        yield from self.query_stream(target, **params)
+
+    def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Athena is read-only; write is not supported."""
+        raise NotImplementedError("SyncAthenaConnector does not support writes")
+
+    def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Athena is read-only; bulk_write is not supported."""
+        raise NotImplementedError("SyncAthenaConnector does not support bulk writes")
+
+    def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Athena is read-only; delete is not supported."""
+        raise NotImplementedError("SyncAthenaConnector does not support deletes")
+
+    def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Athena is read-only; upsert is not supported."""
+        raise NotImplementedError("SyncAthenaConnector does not support upserts")

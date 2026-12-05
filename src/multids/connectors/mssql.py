@@ -251,3 +251,34 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         values = [tuple(row[column] for column in columns) for row in rows]
         await self.bulk_insert(target, columns, values, batch_size=batch_size)
         return BulkWriteResult(items_written=len(rows))
+
+    async def read(self, target: str, /, **params: Any) -> Any:
+        """Stream query results as record mappings."""
+        async for row in self.stream_records(target, **params):
+            yield row
+
+    async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Write a single record to ``target``."""
+        if isinstance(data, Mapping):
+            data = [data]
+        result = await self.write_records(target, data, **kwargs)
+        return WriteResult(items_written=result.items_written)
+
+    async def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Bulk-write records to ``target`` table."""
+        return await self.write_records(target, records, **kwargs)
+
+    async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Delete the record identified by ``id`` from ``target``."""
+        where = kwargs.pop("where", "id = ?")
+        params = kwargs.pop("params", (id,))
+        await self.execute(f"DELETE FROM {target} WHERE {where}", *params)
+        return WriteResult(items_written=1)
+
+    async def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Insert or update records in ``target`` table (MSSQL MERGE not implemented; falls back to bulk_write)."""
+        return await self.bulk_write(target, records, **kwargs)

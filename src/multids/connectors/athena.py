@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional
 
-from ..contracts import Capabilities
+from ..contracts import BulkWriteResult, Capabilities, WriteResult
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -286,3 +286,28 @@ class AthenaConnector(AsyncConnectorContext, Connector):
 
         rows = await self.fetch_all(sql, database=database)
         return pd.DataFrame(rows)
+
+    async def read(self, target: str, /, **params: Any) -> Any:
+        """Stream query results as record mappings."""
+        async for row in self.query_stream(target, **params):
+            yield row
+
+    async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
+        """Athena is read-only; write is not supported."""
+        raise NotImplementedError("AthenaConnector does not support writes")
+
+    async def bulk_write(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Athena is read-only; bulk_write is not supported."""
+        raise NotImplementedError("AthenaConnector does not support bulk writes")
+
+    async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
+        """Athena is read-only; delete is not supported."""
+        raise NotImplementedError("AthenaConnector does not support deletes")
+
+    async def upsert(
+        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
+    ) -> BulkWriteResult:
+        """Athena is read-only; upsert is not supported."""
+        raise NotImplementedError("AthenaConnector does not support upserts")

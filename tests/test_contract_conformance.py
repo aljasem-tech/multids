@@ -25,11 +25,13 @@ from multids.contracts import (
     AsyncObjectStorage,
     AsyncRecordReader,
     AsyncRecordWriter,
+    BulkWriteResult,
     Capabilities,
     ObjectRef,
     SyncObjectStorage,
     SyncRecordReader,
     SyncRecordWriter,
+    WriteResult,
 )
 from multids.errors import ConnectorDependencyError
 
@@ -242,3 +244,140 @@ def test_capabilities_are_accessible_without_network():
     sync_caps = sync_connector.capabilities
     assert isinstance(sync_caps, Capabilities)
     assert sync_caps.read is True
+
+
+# Unified read/write API tests
+
+@pytest.mark.asyncio
+async def test_local_connector_unified_api(tmp_path):
+    """LocalConnector supports the unified read/write/bulk_write/delete/upsert API."""
+    connector = LocalConnector(str(tmp_path))
+
+    # write bytes
+    result = await connector.write("hello.txt", b"hello world")
+    assert isinstance(result, WriteResult)
+    assert result.bytes_written == len(b"hello world")
+
+    # read bytes
+    data = await connector.read("hello.txt")
+    assert data == b"hello world"
+
+    # write str
+    result = await connector.write("greeting.txt", "hello there")
+    assert isinstance(result, WriteResult)
+
+    # read str-encoded bytes back
+    data = await connector.read("greeting.txt")
+    assert data == b"hello there"
+
+    # bulk_write
+    records = [
+        {"key": "a.txt", "data": b"aaaa"},
+        {"key": "b.txt", "data": "bbbb"},
+        {"key": "c.txt", "data": {"json": "object"}},
+    ]
+    result = await connector.bulk_write("dir", records)
+    assert isinstance(result, BulkWriteResult)
+    assert result.items_written == 3
+
+    # upsert (overwrites existing file)
+    result = await connector.upsert("dir", [{"key": "a.txt", "data": b"overwritten"}])
+    assert isinstance(result, BulkWriteResult)
+
+    # delete
+    result = await connector.delete("dir", "a.txt")
+    assert isinstance(result, WriteResult)
+    assert result.items_written == 1
+
+
+def test_sync_local_connector_unified_api(tmp_path):
+    """SyncLocalConnector supports the unified read/write/bulk_write/delete/upsert API."""
+    connector = SyncLocalConnector(str(tmp_path))
+
+    # write bytes
+    result = connector.write("hello.txt", b"hello world")
+    assert isinstance(result, WriteResult)
+
+    # read bytes
+    data = connector.read("hello.txt")
+    assert data == b"hello world"
+
+    # bulk_write
+    records = [
+        {"key": "a.txt", "data": b"aaaa"},
+        {"key": "b.txt", "data": "bbbb"},
+    ]
+    result = connector.bulk_write("dir", records)
+    assert isinstance(result, BulkWriteResult)
+    assert result.items_written == 2
+
+    # upsert (overwrites existing file)
+    result = connector.upsert("dir", [{"key": "a.txt", "data": b"overwritten"}])
+    assert isinstance(result, BulkWriteResult)
+
+    # delete
+    result = connector.delete("dir", "a.txt")
+    assert isinstance(result, WriteResult)
+    assert result.items_written == 1
+
+
+def test_s3_connector_requires_bucket():
+    """S3Connector unified API requires a bucket parameter."""
+    connector = S3Connector()
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        import asyncio
+
+        asyncio.run(connector.read("key.txt"))
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        import asyncio
+
+        asyncio.run(connector.write("key.txt", b"data"))
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        import asyncio
+
+        asyncio.run(connector.bulk_write("dir", [{"key": "a.txt", "data": b"x"}]))
+
+
+def test_sync_s3_connector_requires_bucket():
+    """SyncS3Connector unified API requires a bucket parameter."""
+    try:
+        connector = SyncS3Connector()
+    except ConnectorDependencyError:
+        pytest.skip("boto3 not installed")
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        connector.read("key.txt")
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        connector.write("key.txt", b"data")
+
+    with pytest.raises(ValueError, match="bucket is required"):
+        connector.bulk_write("dir", [{"key": "a.txt", "data": b"x"}])
+
+
+def test_athena_connector_read_only():
+    """AthenaConnector is read-only: write/bulk_write/delete/upsert raise NotImplementedError."""
+    connector = AthenaConnector(region_name="us-east-1")
+
+    with pytest.raises(NotImplementedError, match="does not support writes"):
+        import asyncio
+
+        asyncio.run(connector.write("table", {"x": 1}))
+
+    with pytest.raises(NotImplementedError, match="does not support bulk writes"):
+        import asyncio
+
+        asyncio.run(connector.bulk_write("table", [{"x": 1}]))
+
+    with pytest.raises(NotImplementedError, match="does not support deletes"):
+        import asyncio
+
+        asyncio.run(connector.delete("table", "1"))
+
+    with pytest.raises(NotImplementedError, match="does not support upserts"):
+        import asyncio
+
+        asyncio.run(connector.upsert("table", [{"x": 1}]))
