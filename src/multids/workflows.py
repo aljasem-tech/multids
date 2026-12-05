@@ -16,7 +16,7 @@ from typing import Any, AsyncIterable, AsyncIterator, Awaitable, Callable, Itera
 
 from .contracts import SchemaDescription
 from .interfaces import Readable, Writable
-from .schema import coerce_record
+from .schema import PERMISSIVE, STRICT, _coerce_value, validate_records
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -480,6 +480,7 @@ async def _run_transfer_loop(
     progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]],
     started: float,
     counters: dict[str, Any],
+    field_types: Optional[dict[str, str]] = None,
 ) -> None:
     """Process records in batches and write them to the destination."""
     pending: list[Any] = []
@@ -493,7 +494,7 @@ async def _run_transfer_loop(
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError()
 
-        mapped = await _process_record(record, field_map, dest_schema, auto_convert, transform)
+        mapped = await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
         pending.append(mapped)
 
         if len(pending) >= batch_size:
@@ -558,11 +559,29 @@ async def _process_record(
     dest_schema: Optional[SchemaDescription],
     auto_convert: bool,
     transform: Optional[Callable[[Mapping[str, Any]], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]],
+    field_types: Optional[dict[str, str]] = None,
 ) -> Mapping[str, Any]:
-    """Apply schema mapping, type coercion, and transform to a single record."""
+    """Apply schema mapping, type coercion, and transform to a single record.
+
+    ``field_types`` overrides the coerced type for specific destination fields
+    (e.g. ``{"created_at": "datetime"}``), taking precedence over the
+    discovered destination schema.
+    """
     mapped = _apply_schema_mapping(record, field_map)
     if auto_convert and dest_schema is not None and dest_schema.fields:
-        mapped = coerce_record(dest_schema, mapped)
+        # Build a per-field type override map from field_types.
+        type_by_field = {f.name: f.multids_type for f in dest_schema.fields}
+        if field_types:
+            type_by_field.update(field_types)
+        # Apply coercion using the overridden types.
+        coerced: dict[str, Any] = {}
+        for key, value in mapped.items():
+            multids_type = type_by_field.get(key)
+            if multids_type is not None:
+                coerced[key] = _coerce_value(multids_type, value)
+            else:
+                coerced[key] = value
+        mapped = coerced
     return await _transform_record(mapped, transform)
 
 
@@ -637,6 +656,8 @@ async def transfer(
     transform: Optional[Callable[[Mapping[str, Any]], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]] = None,
     schema_mapping: Optional[dict[str, str]] = None,
     auto_convert: bool = True,
+    field_types: Optional[dict[str, str]] = None,
+    validation_mode: str = PERMISSIVE,
     progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]] = None,
     cancel_event: Optional[asyncio.Event] = None,
     checkpoint_path: Optional[str] = None,
@@ -659,7 +680,8 @@ async def transfer(
     * **Type conversion**: when ``auto_convert`` is True (default), source and
       destination schemas are discovered via :meth:`discover_schema` and record
       values are coerced to destination types using
-      :func:`multids.schema.coerce_record`.
+      :func:`multids.schema.coerce_record`. Use ``field_types`` to override the
+      coerced type for specific fields.
     * **Transform**: an optional per-record ``transform`` callback (sync or
       async) runs after mapping and coercion.
     * **Progress**: a ``progress`` callback receives a
@@ -671,6 +693,10 @@ async def transfer(
       batch; ``resume=True`` skips already-copied records on resume.
     * **Concurrency**: ``concurrency`` bounds the number of in-flight batch
       writes (``1`` = sequential).
+    * **Validation**: ``validation_mode`` controls whether records are validated
+      against the destination schema before writing. ``strict`` raises
+      ``ValueError`` on the first validation error; ``permissive`` collects
+      errors and continues.
 
     Parameters
     ----------
@@ -698,6 +724,13 @@ async def transfer(
         Optional dict mapping source field names to destination field names.
     auto_convert:
         When True, auto-discover schemas and coerce record values.
+    field_types:
+        Optional dict mapping destination field names to canonical multids
+        types (e.g. ``{"created_at": "datetime"}``). Overrides auto-discovered
+        types for those fields.
+    validation_mode:
+        Either ``"strict"`` or ``"permissive"`` (default). In strict mode,
+        validation errors raise ``ValueError`` before any batch is written.
     progress:
         Optional progress callback invoked after each batch.
     cancel_event:
@@ -718,7 +751,8 @@ async def transfer(
         If ``source.read`` does not yield records (e.g. returns bytes for
         object storage). Use :func:`copy_stream` for byte-oriented transfers.
     ValueError
-        If ``concurrency`` is not positive or no target can be determined.
+        If ``concurrency`` is not positive or no target can be determined, or
+        if ``validation_mode`` is ``strict`` and a record fails validation.
     asyncio.CancelledError
         If ``cancel_event`` is set during the transfer.
     """
@@ -726,6 +760,8 @@ async def transfer(
         raise ValueError("concurrency must be greater than zero")
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than zero")
+    if validation_mode not in (STRICT, PERMISSIVE):
+        raise ValueError(f"invalid validation_mode: {validation_mode!r}; use 'strict' or 'permissive'")
 
     source_kwargs = source_kwargs or {}
     destination_kwargs = destination_kwargs or {}
@@ -740,8 +776,17 @@ async def transfer(
 
     field_map = _build_field_map(source_schema, dest_schema, schema_mapping)
 
-    records = source.read(src_target, **source_kwargs)
-    record_iter = _normalize_records(records)
+    # Validate all records up front in strict mode.
+    if validation_mode == STRICT and dest_schema is not None and dest_schema.fields:
+        # Read all records into a list for validation.
+        all_records = [record async for record in source.read(src_target, **source_kwargs)]
+        validation = validate_records(dest_schema, all_records, mode=STRICT)
+        if not validation.valid:
+            raise ValueError("; ".join(validation.errors))
+        record_iter = _normalize_records(all_records)
+    else:
+        records = source.read(src_target, **source_kwargs)
+        record_iter = _normalize_records(records)
 
     store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
 
@@ -767,6 +812,7 @@ async def transfer(
         progress,
         started,
         counters,
+        field_types,
     )
 
     duration = asyncio.get_event_loop().time() - started

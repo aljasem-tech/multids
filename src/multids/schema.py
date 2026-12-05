@@ -10,13 +10,16 @@ across backends instead of being re-implemented per connector.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import SchemaDescription
 
 # ---------------------------------------------------------------------------
 # Canonical multids type names
 # ---------------------------------------------------------------------------
+
+VALID_MULTIDS_TYPES = frozenset({"integer", "decimal", "string", "datetime", "boolean", "json", "bytes"})
 
 #: Set of native SQL type names that normalize to ``integer``.
 _SQL_INTEGER_TYPES = frozenset(
@@ -142,6 +145,58 @@ _SQL_TYPE_LOOKUP: tuple[tuple[frozenset[str], str], ...] = (
     (_SQL_BYTES_TYPES, "bytes"),
 )
 
+#: Reverse mapping from canonical multids type to recommended native SQL type
+#: per backend dialect. Used when writing records to a destination backend.
+_SQL_REVERSE_TYPE_MAP: dict[str, dict[str, str]] = {
+    "postgres": {
+        "integer": "INTEGER",
+        "decimal": "NUMERIC",
+        "string": "TEXT",
+        "datetime": "TIMESTAMP",
+        "boolean": "BOOLEAN",
+        "json": "JSONB",
+        "bytes": "BYTEA",
+    },
+    "mssql": {
+        "integer": "INT",
+        "decimal": "DECIMAL",
+        "string": "NVARCHAR(MAX)",
+        "datetime": "DATETIME2",
+        "boolean": "BIT",
+        "json": "NVARCHAR(MAX)",
+        "bytes": "VARBINARY(MAX)",
+    },
+    "mysql": {
+        "integer": "INT",
+        "decimal": "DECIMAL",
+        "string": "TEXT",
+        "datetime": "DATETIME",
+        "boolean": "TINYINT(1)",
+        "json": "JSON",
+        "bytes": "BLOB",
+    },
+    "sqlite": {
+        "integer": "INTEGER",
+        "decimal": "REAL",
+        "string": "TEXT",
+        "datetime": "TEXT",
+        "boolean": "INTEGER",
+        "json": "TEXT",
+        "bytes": "BLOB",
+    },
+}
+
+#: Reverse mapping from canonical multids type to OpenSearch native type.
+_OPENSEARCH_REVERSE_TYPE_MAP: dict[str, str] = {
+    "integer": "long",
+    "decimal": "double",
+    "string": "text",
+    "datetime": "date",
+    "boolean": "boolean",
+    "json": "object",
+    "bytes": "binary",
+}
+
 
 def map_sql_type(data_type: str | None) -> str:
     """Map a database-native data type to a normalized multids type.
@@ -202,8 +257,122 @@ def map_opensearch_type(os_type: str | None) -> str:
 
 
 # ---------------------------------------------------------------------------
+# TypeConverter: bidirectional type mapping for cross-backend transfers
+# ---------------------------------------------------------------------------
+
+
+class TypeConverter:
+    """Bidirectional type converter between backend-native types and canonical
+    multids types.
+
+    Supports forward mapping (native → multids) and reverse mapping
+    (multids → native) for PostgreSQL, SQL Server, MySQL, SQLite, and
+    OpenSearch. Enables cross-backend transfers such as
+    MySQL ``DATETIME`` → PostgreSQL ``TIMESTAMP``.
+    """
+
+    def __init__(self, backend: str):
+        """Create a converter for ``backend``.
+
+        Args:
+            backend: Backend identifier. One of ``postgres``, ``mssql``,
+                ``mysql``, ``sqlite``, or ``opensearch``.
+        """
+        self.backend = backend.lower()
+
+    def to_multids(self, native_type: str | None) -> str:
+        """Map a backend-native type to a canonical multids type.
+
+        Args:
+            native_type: Backend-native type name.
+
+        Returns:
+            Canonical multids type.
+        """
+        if self.backend == "opensearch":
+            return map_opensearch_type(native_type)
+        return map_sql_type(native_type)
+
+    def to_native(self, multids_type: str) -> str:
+        """Map a canonical multids type to the recommended native type for
+        this backend.
+
+        Args:
+            multids_type: Canonical multids type (one of
+                ``integer``, ``decimal``, ``string``, ``datetime``,
+                ``boolean``, ``json``, ``bytes``).
+
+        Returns:
+            Backend-native type name (e.g. ``TIMESTAMP`` for PostgreSQL,
+            ``DATETIME`` for MySQL).
+
+        Raises:
+            ValueError: If ``multids_type`` is not a valid canonical type or
+                the backend is unsupported.
+        """
+        if multids_type not in VALID_MULTIDS_TYPES:
+            raise ValueError(f"unknown multids type: {multids_type!r}")
+
+        if self.backend == "opensearch":
+            return _OPENSEARCH_REVERSE_TYPE_MAP[multids_type]
+
+        reverse_map = _SQL_REVERSE_TYPE_MAP.get(self.backend)
+        if reverse_map is None:
+            raise ValueError(f"unsupported backend for reverse type mapping: {self.backend!r}")
+        return reverse_map[multids_type]
+
+
+def convert_type(native_type: str | None, source_backend: str, dest_backend: str) -> str:
+    """Convert a native type from one backend to the equivalent native type
+    in another backend, via the canonical multids type.
+
+    Example::
+
+        convert_type("DATETIME", "mysql", "postgres")  # -> "TIMESTAMP"
+
+    Args:
+        native_type: Source backend-native type name.
+        source_backend: Source backend identifier.
+        dest_backend: Destination backend identifier.
+
+    Returns:
+        Destination backend-native type name.
+    """
+    converter = TypeConverter(source_backend)
+    multids_type = converter.to_multids(native_type)
+    dest_converter = TypeConverter(dest_backend)
+    return dest_converter.to_native(multids_type)
+
+
+# ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
+
+
+ValidationMode = str
+#: Validation mode: raise on first validation error.
+STRICT = "strict"
+#: Validation mode: collect errors but continue (caller decides how to handle).
+PERMISSIVE = "permissive"
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    """Result of validating records against a schema.
+
+    Attributes
+    ----------
+    valid:
+        Whether all records passed validation.
+    errors:
+        List of validation error messages.
+    records_validated:
+        Number of records validated.
+    """
+
+    valid: bool
+    errors: list[str]
+    records_validated: int
 
 
 def validate_record(
@@ -243,6 +412,37 @@ def validate_record(
         errors_list.append(f"unknown field '{name}' not in schema")
 
     return errors_list
+
+
+def validate_records(
+    schema: SchemaDescription,
+    records: Iterable[Mapping[str, Any]],
+    *,
+    mode: ValidationMode = PERMISSIVE,
+) -> ValidationResult:
+    """Validate multiple records against a schema.
+
+    Args:
+        schema: Schema to validate against.
+        records: Record mappings to validate.
+        mode: ``STRICT`` raises on the first error; ``PERMISSIVE`` collects
+            all errors and continues.
+
+    Returns:
+        A :class:`ValidationResult` with validity, errors, and count.
+    """
+    errors: list[str] = []
+    count = 0
+
+    for record in records:
+        count += 1
+        record_errors = validate_record(schema, record)
+        if record_errors:
+            errors.extend(record_errors)
+            if mode == STRICT:
+                return ValidationResult(valid=False, errors=errors, records_validated=count)
+
+    return ValidationResult(valid=len(errors) == 0, errors=errors, records_validated=count)
 
 
 # ---------------------------------------------------------------------------
