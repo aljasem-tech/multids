@@ -7,6 +7,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-05
+
+### Added
+
+- **Reliability hardening:** `multids.reliability` module with circuit breakers (`CircuitBreaker`/`CircuitBreakerConfig`), dead letter queue (`DeadLetterQueue` with replay and `max_retries`), token-bucket rate limiting (`TokenBucketRateLimiter`), health checks (`check_connector_health` → `HealthStatus`), Prometheus metrics (`MetricsCollector` → `prometheus_text()`), correlation IDs (`CorrelationID` context manager via `contextvars`), and graceful shutdown (`ShutdownCoordinator`).
+- **Centralized schema type mapping:** `multids.schema` module with canonical `map_sql_type()` and `map_opensearch_type()` functions, plus `validate_record()` and `coerce_record()` helpers. All SQL (SQL Server/PostgreSQL/MySQL, async + sync) and OpenSearch connectors now delegate to these shared functions.
+- **Docker Compose:** `docker-compose.yml` for local integration tests (MinIO, PostgreSQL, OpenSearch).
+- **Migration guide:** `docs/migration.md` for upgrading to multids 2.0.0.
+
+### Removed
+
+- **AI hook module:** Deleted `multids.ai` (`AIClientInterface`, `OpenAIClient`) and `tests/test_ai_hooks.py`; removed `ai` extra and `openai` optional dependency from `pyproject.toml`.
+
+### Changed
+
+- Package version bumped to `1.2.0` (minor, backward-compatible additions).
+
 ## [1.1.0] - 2026-12-05
 
 ### Added
