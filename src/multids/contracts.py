@@ -131,6 +131,42 @@ class Capabilities:
 
 
 @dataclass(frozen=True)
+class PoolConfig:
+    """Connection pool configuration for backend connectors.
+
+    Not every backend supports every option; connectors apply the subset
+    that their underlying client supports.
+    """
+
+    max_size: int = 10
+    """Maximum number of connections in the pool."""
+    min_size: int = 1
+    """Minimum number of connections to keep open."""
+    max_overflow: int = 10
+    """Additional connections allowed beyond max_size (SQLAlchemy only)."""
+    pool_timeout: float = 30.0
+    """Seconds to wait for a connection from the pool before raising."""
+    max_keepalive: int = 5
+    """Maximum keepalive connections (httpx only)."""
+    keepalive_expiry: float = 30.0
+    """Seconds before a keepalive connection is closed (httpx only)."""
+
+
+@dataclass(frozen=True)
+class PoolStats:
+    """Snapshot of connection pool usage."""
+
+    backend: str
+    """Backend identifier (e.g. ``postgres``, ``opensearch``, ``sql``)."""
+    active: int = 0
+    """Connections currently in use."""
+    idle: int = 0
+    """Connections currently idle in the pool."""
+    max_size: int = 0
+    """Maximum pool size configured."""
+
+
+@dataclass(frozen=True)
 class SchemaField:
     """A single field in a discovered schema."""
 

@@ -4,7 +4,15 @@ import asyncio
 from itertools import chain, islice
 from typing import Any, AsyncIterator, Iterable, Mapping, TypeVar
 
-from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    PoolConfig,
+    PoolStats,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+)
 from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
@@ -74,6 +82,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         max_backoff: float = 30.0,
         timeout: float | None = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._url = url
         # Engine is created lazily so constructing a connector does not import the
@@ -81,6 +90,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         self._engine = None
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
+        self._pool_config = pool_config or PoolConfig()
 
     @property
     def capabilities(self) -> Capabilities:
@@ -93,6 +103,20 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             upsert=False,
         )
 
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics for the SQL engine."""
+        engine = self._engine
+        if engine is None:
+            return PoolStats(backend=_BACKEND, active=0, idle=0, max_size=self._pool_config.max_size)
+        pool = engine.pool
+        return PoolStats(
+            backend=_BACKEND,
+            active=pool.size() if hasattr(pool, "size") else 0,
+            idle=pool.checkedin() if hasattr(pool, "checkedin") else 0,
+            max_size=self._pool_config.max_size,
+        )
+
     def _get_engine(self) -> AsyncEngine:
         """Return the async engine, creating it (and importing the driver) on first use."""
         if self._engine is None:
@@ -101,7 +125,11 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
                     "SQLAlchemy asyncio support is required; install it with `pip install multids[mysql]` "
                     "(requires SQLAlchemy and greenlet)"
                 )
-            self._engine = create_async_engine(self._url, future=True)
+            self._engine = create_async_engine(
+                self._url,
+                future=True,
+                pool_size=self._pool_config.max_size,
+            )
         return self._engine
 
     def _quote_identifier(self, name: str) -> str:

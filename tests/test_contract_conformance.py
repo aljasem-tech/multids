@@ -28,6 +28,8 @@ from multids.contracts import (
     BulkWriteResult,
     Capabilities,
     ObjectRef,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     SyncObjectStorage,
@@ -464,3 +466,68 @@ def test_athena_connector_read_only():
         import asyncio
 
         asyncio.run(connector.upsert("table", [{"x": 1}]))
+
+
+# Pooling tests
+
+
+def test_sql_connector_pool_stats_default():
+    """SQLConnectorBase pool_stats reports defaults before engine creation."""
+    from multids.connectors.sql import SQLConnectorBase
+
+    connector = SQLConnectorBase("sqlite:///:memory:")
+    stats = connector.pool_stats
+    assert isinstance(stats, PoolStats)
+    assert stats.backend == "sql"
+    assert stats.active == 0
+    assert stats.idle == 0
+    assert stats.max_size == 10
+
+
+def test_sync_sql_connector_pool_stats_default():
+    """SyncSQLConnectorBase pool_stats reports defaults before engine creation."""
+    from multids.connectors.sync.sql import SyncSQLConnectorBase
+
+    connector = SyncSQLConnectorBase("sqlite:///:memory:")
+    stats = connector.pool_stats
+    assert isinstance(stats, PoolStats)
+    assert stats.backend == "sql"
+    assert stats.active == 0
+    assert stats.idle == 0
+    assert stats.max_size == 10
+
+
+def test_sql_connector_pool_config_custom():
+    """SQLConnectorBase accepts custom PoolConfig."""
+    from multids.connectors.sql import SQLConnectorBase
+
+    connector = SQLConnectorBase("sqlite:///:memory:", pool_config=PoolConfig(max_size=25, min_size=5))
+    assert connector._pool_config.max_size == 25
+    assert connector._pool_config.min_size == 5
+
+
+def test_sync_sql_connector_pool_config_custom():
+    """SyncSQLConnectorBase accepts custom PoolConfig."""
+    from multids.connectors.sync.sql import SyncSQLConnectorBase
+
+    connector = SyncSQLConnectorBase("sqlite:///:memory:", pool_config=PoolConfig(max_size=25, min_size=5))
+    assert connector._pool_config.max_size == 25
+    assert connector._pool_config.min_size == 5
+
+
+def test_opensearch_connector_pool_stats():
+    """OpenSearchConnector pool_stats reports httpx keepalive settings."""
+    connector = OpenSearchConnector("http://localhost:9200", pool_config=PoolConfig(max_keepalive=20))
+    stats = connector.pool_stats
+    assert isinstance(stats, PoolStats)
+    assert stats.backend == "opensearch"
+    assert stats.max_size == 20
+
+
+def test_sync_opensearch_connector_pool_stats():
+    """SyncOpenSearchConnector pool_stats reports httpx keepalive settings."""
+    connector = SyncOpenSearchConnector("http://localhost:9200", pool_config=PoolConfig(max_keepalive=20))
+    stats = connector.pool_stats
+    assert isinstance(stats, PoolStats)
+    assert stats.backend == "opensearch"
+    assert stats.max_size == 20

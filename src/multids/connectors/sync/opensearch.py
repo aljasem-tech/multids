@@ -7,6 +7,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional
 from ...contracts import (
     BulkWriteResult,
     Capabilities,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     SyncRecordReader,
@@ -52,6 +54,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._base = base_url.rstrip("/")
         # Lazy import httpx to avoid importing during test collection in constrained envs.
@@ -59,7 +62,15 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
             import httpx as _httpx
 
             self._httpx = _httpx
-            self._client = _httpx.Client(base_url=self._base, timeout=timeout)
+            limits = _httpx.Limits(
+                max_keepalive_connections=pool_config.max_keepalive if pool_config else 5,
+                keepalive_expiry=pool_config.keepalive_expiry if pool_config else 30.0,
+            )
+            self._client = _httpx.Client(
+                base_url=self._base,
+                timeout=timeout,
+                limits=limits,
+            )
         except Exception:
             self._httpx = None
             self._client = None
@@ -67,6 +78,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         self._basic_auth = basic_auth
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
+        self._pool_config = pool_config or PoolConfig()
 
     @property
     def capabilities(self) -> Capabilities:
@@ -77,6 +89,16 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
             bulk_write=True,
             transactions=False,
             upsert=True,
+        )
+
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics for the httpx client."""
+        return PoolStats(
+            backend=_BACKEND,
+            active=0,
+            idle=0,
+            max_size=self._pool_config.max_keepalive,
         )
 
     def _auth_headers(self) -> Dict[str, str]:

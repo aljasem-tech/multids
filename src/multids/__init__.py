@@ -7,6 +7,7 @@ __all__ = [
     "error_mapping",
     "errors",
     "interfaces",
+    "plugins",
     "reliability",
     "telemetry",
     "workflows",
