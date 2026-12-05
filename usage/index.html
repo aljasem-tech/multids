@@ -541,17 +541,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#ai-enrichment" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        AI enrichment
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#next-steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -909,17 +898,6 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#ai-enrichment" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        AI enrichment
-      
-    </span>
-  </a>
-  
-</li>
-      
-        <li class="md-nav__item">
   <a href="#next-steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1137,29 +1115,6 @@ driver must be installed on the host.</p>
 
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run_query</span><span class="p">())</span>
-</code></pre></div>
-<h2 id="ai-enrichment">AI enrichment<a class="headerlink" href="#ai-enrichment" title="Permanent link">&para;</a></h2>
-<p><code>multids.ai</code> wraps any OpenAI-compatible async client. Use it to enrich records before indexing:</p>
-<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">openai</span><span class="w"> </span><span class="kn">import</span> <span class="n">AsyncOpenAI</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">multids.ai</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenAIClient</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
-
-
-<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">enrich_and_index</span><span class="p">():</span>
-    <span class="n">ai</span> <span class="o">=</span> <span class="n">OpenAIClient</span><span class="p">(</span><span class="n">AsyncOpenAI</span><span class="p">())</span>
-    <span class="n">oc</span> <span class="o">=</span> <span class="n">OpenSearchConnector</span><span class="p">(</span><span class="s2">"http://localhost:9200"</span><span class="p">)</span>
-
-    <span class="n">docs</span> <span class="o">=</span> <span class="p">[{</span><span class="s2">"id"</span><span class="p">:</span> <span class="s2">"1"</span><span class="p">,</span> <span class="s2">"text"</span><span class="p">:</span> <span class="s2">"OpenSearch + AI"</span><span class="p">}]</span>
-    <span class="k">for</span> <span class="n">doc</span> <span class="ow">in</span> <span class="n">docs</span><span class="p">:</span>
-        <span class="n">response</span> <span class="o">=</span> <span class="k">await</span> <span class="n">ai</span><span class="o">.</span><span class="n">generate</span><span class="p">(</span><span class="n">doc</span><span class="p">[</span><span class="s2">"text"</span><span class="p">],</span> <span class="n">model</span><span class="o">=</span><span class="s2">"gpt-4o-mini"</span><span class="p">)</span>
-        <span class="n">doc</span><span class="p">[</span><span class="s2">"summary"</span><span class="p">]</span> <span class="o">=</span> <span class="n">response</span><span class="p">[</span><span class="s2">"content"</span><span class="p">]</span>
-
-    <span class="k">await</span> <span class="n">oc</span><span class="o">.</span><span class="n">bulk_index</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">,</span> <span class="n">docs</span><span class="p">)</span>
-    <span class="k">await</span> <span class="n">oc</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
-
-
-<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">enrich_and_index</span><span class="p">())</span>
 </code></pre></div>
 <h2 id="next-steps">Next steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
 <ul>
