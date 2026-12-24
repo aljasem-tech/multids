@@ -25,7 +25,7 @@
       
       
       <link rel="icon" href="../assets/images/favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -55,7 +55,7 @@
       
     
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -1059,8 +1059,7 @@ last committed part instead of restarting from byte 0:</p>
     <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">mysql</span><span class="o">.</span><span class="n">bulk_insert</span><span class="p">(</span><span class="s2">"users"</span><span class="p">,</span> <span class="n">rows</span><span class="p">,</span> <span class="n">chunk_size</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Inserted </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">items_written</span><span class="si">}</span><span class="s2"> rows"</span><span class="p">)</span>
 
-    <span class="n">fetched</span> <span class="o">=</span> <span class="k">await</span> <span class="n">mysql</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT id, name FROM users LIMIT 10"</span><span class="p">)</span>
-    <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">fetched</span><span class="p">:</span>
+    <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">mysql</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT id, name FROM users LIMIT 10"</span><span class="p">):</span>
         <span class="nb">print</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
 
     <span class="k">await</span> <span class="n">mysql</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
@@ -1074,7 +1073,7 @@ last committed part instead of restarting from byte 0:</p>
 <span class="n">mysql</span> <span class="o">=</span> <span class="n">SyncMySQLConnector</span><span class="p">(</span><span class="s2">"mysql+pymysql://user:pass@localhost:3306/db"</span><span class="p">)</span>
 
 <span class="n">mysql</span><span class="o">.</span><span class="n">bulk_insert</span><span class="p">(</span><span class="s2">"users"</span><span class="p">,</span> <span class="p">[{</span><span class="s2">"id"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"alice"</span><span class="p">}],</span> <span class="n">chunk_size</span><span class="o">=</span><span class="mi">100</span><span class="p">)</span>
-<span class="n">rows</span> <span class="o">=</span> <span class="n">mysql</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT id, name FROM users"</span><span class="p">)</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">mysql</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT id, name FROM users"</span><span class="p">))</span>
 <span class="n">mysql</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </code></pre></div>
 <h2 id="sql-server">SQL Server<a class="headerlink" href="#sql-server" title="Permanent link">&para;</a></h2>
