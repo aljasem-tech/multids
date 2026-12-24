@@ -8,7 +8,7 @@ from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
-from ..schema import map_sql_type
+from ..schema import map_sql_type, split_table_name
 from ..telemetry import Telemetry
 
 _BACKEND = "mssql"
@@ -316,8 +316,14 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             conflict_columns = list(schema.primary_key) if schema.primary_key else cols
 
         non_key_cols = [c for c in cols if c not in conflict_columns]
-        pk_eq = " AND ".join(f"t.{c} = ?" for c in conflict_columns)
-        set_clause = ", ".join(f"t.{c} = ?" for c in non_key_cols)
+        pk_eq = " AND ".join(f"{c} = ?" for c in conflict_columns)
+        if conflict_resolution == "skip":
+            # Only fill columns that are NULL in the existing row.
+            set_clause = ", ".join(f"{c} = ISNULL({c}, ?)" for c in non_key_cols)
+        else:
+            set_clause = ", ".join(f"{c} = ?" for c in non_key_cols)
+        # With only key columns there is nothing to update on conflict.
+        insert_only = upsert_mode == "ignore" or not non_key_cols
         insert_cols = ", ".join(cols)
         insert_placeholders = ", ".join("?" for _ in cols)
 
@@ -332,7 +338,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                     async with conn.cursor() as cur:
                         for record in records_list:
                             values = [record[c] for c in cols]
-                            if upsert_mode == "ignore":
+                            if insert_only:
                                 # Just attempt insert; pyodbc will raise on conflict.
                                 # To truly ignore we check existence first.
                                 await cur.execute(
@@ -358,8 +364,6 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                                 if cur.rowcount and cur.rowcount > 0:
                                     written += cur.rowcount
                                 else:
-                                    if conflict_resolution == "skip":
-                                        continue
                                     await cur.execute(
                                         f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
                                         values,
@@ -385,22 +389,36 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""
-        schema = params.pop("schema", "dbo")
+        default_schema, table = split_table_name(target, "dbo")
+        schema = params.pop("schema", default_schema)
         sql = """
-            SELECT column_name, data_type, is_nullable
-            FROM information_schema.columns
-            WHERE table_name = ? AND table_schema = ?
-            ORDER BY ordinal_position
+            SELECT c.column_name AS column_name, c.data_type AS data_type, c.is_nullable AS is_nullable,
+                CASE WHEN EXISTS (
+                    SELECT 1
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage k
+                        ON k.constraint_name = tc.constraint_name
+                        AND k.table_schema = tc.table_schema
+                        AND k.table_name = tc.table_name
+                    WHERE tc.constraint_type = 'PRIMARY KEY'
+                        AND tc.table_schema = c.table_schema
+                        AND tc.table_name = c.table_name
+                        AND k.column_name = c.column_name
+                ) THEN 1 ELSE 0 END AS is_primary_key
+            FROM information_schema.columns c
+            WHERE c.table_name = ? AND c.table_schema = ?
+            ORDER BY c.ordinal_position
         """
         fields: list[SchemaField] = []
-        async for row in self.fetch_iter(sql, (target, schema)):
+        async for row in self.fetch_iter(sql, (table, schema)):
             fields.append(
                 SchemaField(
                     name=str(row["column_name"]),
                     type=str(row["data_type"]),
                     multids_type=map_sql_type(str(row["data_type"])),
                     nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
-                    primary_key=False,
+                    primary_key=bool(row.get("is_primary_key", False)),
                 )
             )
-        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())
+        pk = tuple(f.name for f in fields if f.primary_key)
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=pk)

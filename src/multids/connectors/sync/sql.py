@@ -22,7 +22,7 @@ from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import map_sql_type
+from ...schema import map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 _BACKEND = "sql"
@@ -41,6 +41,12 @@ def _affected_rows(result: Any) -> int:
         return int(rowcount)
     except Exception:
         return 1
+
+
+def _is_mysql_duplicate(exc: Exception) -> bool:
+    """Return True when ``exc`` is MySQL's duplicate-key error (1062)."""
+    args: Any = getattr(getattr(exc, "orig", None), "args", ())
+    return bool(args) and args[0] == 1062
 
 
 class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
@@ -327,11 +333,12 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         ------
         upsert_mode : str
             ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
-            MySQL uses ``ON DUPLICATE KEY UPDATE`` / ``ON DUPLICATE KEY IGNORE``;
+            MySQL uses ``ON DUPLICATE KEY UPDATE``, or a plain insert that skips
+            duplicate-key errors for ``ignore``;
             SQLite uses ``INSERT OR REPLACE`` / ``INSERT OR IGNORE``.
         conflict_columns : list[str]
-            Columns forming the unique/primary key. Defaults to discovered
-            primary key, or all columns if none found.
+            Key columns to leave out of the update. Defaults to the discovered
+            primary key. MySQL always detects conflicts on any unique key.
         conflict_resolution : str
             ``"latest_wins"`` (default) or ``"skip"``.
         """
@@ -350,21 +357,18 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             return BulkWriteResult(items_written=0)
 
         cols = list(records_list[0].keys())
-        if not conflict_columns:
-            schema = self.discover_schema(target)
-            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
-
         is_mysql = "mysql" in self._url
+        if not conflict_columns and is_mysql:
+            schema = self.discover_schema(target)
+            conflict_columns = list(schema.primary_key)
+
         quoted_cols = [self._quote_identifier(c) for c in cols]
-        non_key_cols = [c for c in cols if c not in conflict_columns]
+        non_key_cols = [c for c in cols if c not in (conflict_columns or ())]
 
         if is_mysql:
             if upsert_mode == "ignore":
-                sql = (
-                    f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
-                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
-                    f"ON DUPLICATE KEY IGNORE"
-                )
+                # Duplicates are skipped below. INSERT IGNORE would hide other errors too.
+                sql = f"INSERT INTO {target} ({', '.join(quoted_cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
             else:
                 if conflict_resolution == "skip":
                     set_clauses = ", ".join(
@@ -376,6 +380,9 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                     set_clauses = ", ".join(
                         f"{self._quote_identifier(c)} = VALUES({self._quote_identifier(c)})" for c in non_key_cols
                     )
+                if not non_key_cols:
+                    # Only key columns: keep the existing row unchanged.
+                    set_clauses = f"{quoted_cols[0]} = {quoted_cols[0]}"
                 sql = (
                     f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
                     f"VALUES ({', '.join(f':{c}' for c in cols)}) "
@@ -403,8 +410,14 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for params in param_dicts:
-                        result = conn.execute(text(sql), params)
-                        written += result.rowcount or 0
+                        try:
+                            result = conn.execute(text(sql), params)
+                        except Exception as exc:
+                            if is_mysql and upsert_mode == "ignore" and _is_mysql_duplicate(exc):
+                                continue
+                            raise
+                        # MySQL reports 2 affected rows when it updates an existing row.
+                        written += min(result.rowcount or 0, 1)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
@@ -424,14 +437,19 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
 
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""
-        schema = params.pop("schema", None)
+        default_schema, table = split_table_name(target)
+        schema = params.pop("schema", default_schema)
         where = "table_name = :target"
-        bind: dict[str, Any] = {"target": target}
+        bind: dict[str, Any] = {"target": table}
         if schema:
             where += " AND table_schema = :schema"
             bind["schema"] = schema
+        elif "mysql" in self._url:
+            where += " AND table_schema = DATABASE()"
+        # MySQL 8 returns these names in upper case unless they are aliased.
         sql = f"""
-            SELECT column_name, data_type, is_nullable, column_key
+            SELECT column_name AS column_name, data_type AS data_type,
+                is_nullable AS is_nullable, column_key AS column_key
             FROM information_schema.columns
             WHERE {where}
             ORDER BY ordinal_position

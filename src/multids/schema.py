@@ -198,6 +198,12 @@ _OPENSEARCH_REVERSE_TYPE_MAP: dict[str, str] = {
 }
 
 
+def split_table_name(target: str, default_schema: str | None = None) -> tuple[str | None, str]:
+    """Split ``schema.table`` into its parts, using ``default_schema`` when unqualified."""
+    schema, _, table = target.rpartition(".")
+    return (schema or default_schema), table
+
+
 def map_sql_type(data_type: str | None) -> str:
     """Map a database-native data type to a normalized multids type.
 

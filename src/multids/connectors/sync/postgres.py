@@ -8,7 +8,7 @@ from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import map_sql_type
+from ...schema import map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 try:
@@ -315,7 +315,8 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         def _build_insert() -> str:
             placeholders = ", ".join(["%s"] * len(cols))
             cols_sql = ", ".join(quoted_cols)
-            if upsert_mode == "ignore":
+            # With only key columns there is nothing to update on conflict.
+            if upsert_mode == "ignore" or not non_key_cols:
                 return (
                     f"INSERT INTO {target} ({cols_sql}) VALUES ({placeholders}) "
                     f"ON CONFLICT ({', '.join(quoted_conflict)}) DO NOTHING"
@@ -324,7 +325,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 # Only update columns that are NULL in the existing row.
                 set_clauses = ", ".join(
                     f"{self._quote_identifier(c)} = COALESCE("
-                    f"{self._quote_identifier(c)}, EXCLUDED.{self._quote_identifier(c)})"
+                    f"existing.{self._quote_identifier(c)}, EXCLUDED.{self._quote_identifier(c)})"
                     for c in non_key_cols
                 )
             else:
@@ -332,7 +333,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                     f"{self._quote_identifier(c)} = EXCLUDED.{self._quote_identifier(c)}" for c in non_key_cols
                 )
             return (
-                f"INSERT INTO {target} ({cols_sql}) VALUES ({placeholders}) "
+                f"INSERT INTO {target} AS existing ({cols_sql}) VALUES ({placeholders}) "
                 f"ON CONFLICT ({', '.join(quoted_conflict)}) DO UPDATE SET {set_clauses}"
             )
 
@@ -368,22 +369,35 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Discover the schema of ``target`` table via information_schema."""
-        schema = params.pop("schema", "public")
+        default_schema, table = split_table_name(target, "public")
+        schema = params.pop("schema", default_schema)
         sql = """
-            SELECT column_name, data_type, is_nullable
-            FROM information_schema.columns
-            WHERE table_name = %s AND table_schema = %s
-            ORDER BY ordinal_position
+            SELECT c.column_name AS column_name, c.data_type AS data_type, c.is_nullable AS is_nullable,
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.pg_index i
+                    JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+                    JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+                    JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey)
+                    WHERE i.indisprimary
+                        AND n.nspname = c.table_schema
+                        AND t.relname = c.table_name
+                        AND a.attname = c.column_name
+                ) AS is_primary_key
+            FROM information_schema.columns c
+            WHERE c.table_name = %s AND c.table_schema = %s
+            ORDER BY c.ordinal_position
         """
         fields: list[SchemaField] = []
-        for row in self.fetch_rows(sql, (target, schema)):
+        for row in self.fetch_rows(sql, (table, schema)):
             fields.append(
                 SchemaField(
                     name=str(row["column_name"]),
                     type=str(row["data_type"]),
                     multids_type=map_sql_type(str(row["data_type"])),
                     nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
-                    primary_key=False,
+                    primary_key=bool(row.get("is_primary_key", False)),
                 )
             )
-        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=())
+        pk = tuple(f.name for f in fields if f.primary_key)
+        return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=pk)

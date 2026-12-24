@@ -7,10 +7,12 @@ import pytest
 from multids.connectors.opensearch import OpenSearchConnector
 from multids.connectors.postgres import PostgreSQLConnector
 from multids.connectors.sql import SQLConnectorBase
+from multids.connectors.sync.mssql import SyncMSSQLConnector
 from multids.connectors.sync.opensearch import SyncOpenSearchConnector
 from multids.connectors.sync.postgres import SyncPostgreSQLConnector
 from multids.connectors.sync.sql import SyncSQLConnectorBase
 from multids.contracts import BulkWriteResult, ConflictResolution, UpsertMode
+from multids.errors import ConnectorError
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -51,7 +53,13 @@ class _FakeConn:
         return self
 
     async def fetch(self, *args):
-        return [1]
+        return []
+
+    def get_statusmsg(self):
+        return "INSERT 0 1"
+
+    def transaction(self):
+        return self
 
     async def __aenter__(self):
         return self
@@ -359,3 +367,88 @@ def test_sync_sql_upsert_invalid_mode():
     conn = SyncSQLConnectorBase("sqlite:///./test.db")
     with pytest.raises(ValueError, match="invalid upsert_mode"):
         conn.upsert("users", [{"id": 1}], upsert_mode="bogus")
+
+
+# ---------------------------------------------------------------------------
+# SQL Server upsert
+# ---------------------------------------------------------------------------
+
+
+class _FakeMssqlCursor:
+    """Reports ``existing`` as the number of rows matched by UPDATE and SELECT."""
+
+    def __init__(self, existing=0, error=None):
+        self.existing = existing
+        self.error = error
+        self.rowcount = -1
+        self.executed = []
+
+    def execute(self, sql, params=None):
+        if self.error is not None:
+            raise self.error
+        self.executed.append((sql, list(params or [])))
+        self.rowcount = 1 if sql.startswith("INSERT") else self.existing
+
+    def fetchone(self):
+        return (1,) if self.existing else None
+
+
+class _FakeMssqlConn:
+    def __init__(self, cursor):
+        self._cursor = cursor
+        self.committed = False
+        self.rolled_back = False
+
+    def cursor(self):
+        return self._cursor
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+
+@pytest.fixture
+def mssql(monkeypatch):
+    """Build a sync SQL Server connector on a fake connection, without needing pyodbc."""
+    monkeypatch.setattr("multids.connectors.sync.mssql.pyodbc", object())
+
+    def build(existing=0, error=None):
+        connector = SyncMSSQLConnector(dsn="fake")
+        connector._conn = _FakeMssqlConn(_FakeMssqlCursor(existing, error))
+        return connector, connector._conn
+
+    return build
+
+
+def test_sync_mssql_upsert_updates_existing_row(mssql):
+    connector, conn = mssql(existing=1)
+    result = connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"])
+    assert result.items_written == 1
+    assert conn.cursor().executed == [("UPDATE users SET name = ? WHERE id = ?", ["a", 1])]
+    assert conn.committed
+
+
+@pytest.mark.parametrize("resolution", ["latest_wins", "skip"])
+def test_sync_mssql_upsert_inserts_missing_row(mssql, resolution):
+    connector, conn = mssql(existing=0)
+    result = connector.upsert(
+        "users", [{"id": 1, "name": "a"}], conflict_columns=["id"], conflict_resolution=resolution
+    )
+    assert result.items_written == 1
+    assert conn.cursor().executed[-1] == ("INSERT INTO users (id, name) VALUES (?, ?)", [1, "a"])
+
+
+def test_sync_mssql_upsert_skip_keeps_existing_values(mssql):
+    connector, conn = mssql(existing=1)
+    connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"], conflict_resolution="skip")
+    assert conn.cursor().executed[0][0] == "UPDATE users SET name = ISNULL(name, ?) WHERE id = ?"
+
+
+def test_sync_mssql_upsert_rolls_back_on_error(mssql):
+    connector, conn = mssql(error=RuntimeError("boom"))
+    with pytest.raises(ConnectorError):
+        connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"])
+    assert conn.rolled_back
+    assert not conn.committed

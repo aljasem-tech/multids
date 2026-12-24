@@ -33,6 +33,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **Transfer resume:** resuming the same transfer more than once no longer copies records again.
+- **Schema discovery:** `discover_schema()` now works on async PostgreSQL and MySQL 8, reports primary keys on PostgreSQL and SQL Server, accepts `schema.table` names, and only looks in the current database on MySQL.
 - **Documentation:** removed references to the deleted `multids.ai` module and corrected the MySQL and PostgreSQL `fetch_rows` examples.
 
 ## [1.2.0] - 2026-12-05

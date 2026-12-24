@@ -96,7 +96,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[mysql]
+          pip install -e .[mysql] pymysql
           pip install "pytest-asyncio==0.23.8"
           pip install pytest
       - name: Preflight connectivity
@@ -116,7 +116,7 @@ jobs:
           asyncio.run(main())
           PY
       - name: Run MySQL integration tests
-        run: pytest tests/integration/test_mysql_integration.py -m real_integration -vv
+        run: pytest tests/integration/test_mysql_integration.py tests/integration/test_upsert_integration.py -m real_integration -vv
 
   mssql:
     name: SQL Server (3.11)
@@ -156,7 +156,7 @@ jobs:
           pip install -e .[sqlserver]
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Run SQL Server integration tests
-        run: pytest tests/integration/test_mssql_integration.py -m real_integration -q
+        run: pytest tests/integration/test_mssql_integration.py tests/integration/test_upsert_integration.py -m real_integration -q
 
   opensearch:
     name: OpenSearch (${{ matrix.python-version }})
@@ -261,4 +261,4 @@ jobs:
         env:
           MULTIDS_POSTGRES_URL: postgresql://multids:multids@localhost:5432/multids_test
         run: |
-          pytest tests/integration/test_postgres_integration.py -m real_integration -q
+          pytest tests/integration/test_postgres_integration.py tests/integration/test_upsert_integration.py -m real_integration -q
