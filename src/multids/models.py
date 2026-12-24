@@ -15,6 +15,8 @@ from typing import Any, Generic, Mapping, Type, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
+from .contracts import BulkWriteResult
+
 __all__ = [
     "BaseModel",
     "ValidationError",
@@ -144,7 +146,7 @@ class TypedRecordWriter:
 
     Usage::
 
-        writer = TypedRecordWriter(destination, UserModel)
+        writer = TypedRecordWriter(destination)
         await writer.write_records("users", [user1, user2])
     """
 
@@ -160,6 +162,21 @@ class TypedRecordWriter:
         batch_size: int = 1_000,
         **kwargs: Any,
     ) -> Any:
-        """Serialize each model record to a dict and write to ``target``."""
+        """Serialize each model record to a dict and write to ``target``.
+
+        Records are written in batches of ``batch_size``. When more than one
+        batch is needed, the returned :class:`BulkWriteResult` combines them.
+        """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
         serialized = [to_dict(record) for record in records]
-        return await self._destination.bulk_write(target, serialized, **kwargs)  # type: ignore[attr-defined]
+        if len(serialized) <= batch_size:
+            return await self._destination.bulk_write(target, serialized, **kwargs)
+
+        items_written = 0
+        failed_items: list[Any] = []
+        for start in range(0, len(serialized), batch_size):
+            result = await self._destination.bulk_write(target, serialized[start : start + batch_size], **kwargs)
+            items_written += result.items_written
+            failed_items.extend(result.failed_items)
+        return BulkWriteResult(items_written=items_written, failed_items=tuple(failed_items))

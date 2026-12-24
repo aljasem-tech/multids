@@ -10,9 +10,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - `PostgreSQLConnector` is now exported from `multids.connectors`.
+- **Typed models:** `multids.models` converts records to and from Pydantic models and dataclasses, with `TypedRecordReader` and `TypedRecordWriter` wrappers. `transfer()` and `stream_transfer()` accept `source_model` and `destination_model`, and report invalid records through `records_skipped` and `validation_errors`.
 
 ### Fixed
 
+- **Transfer resume:** resuming more than once no longer copies records again, and resuming a failed transfer with `concurrency` above 1 no longer loses records.
 - **Documentation:** removed references to the deleted `multids.ai` module and corrected the MySQL and PostgreSQL `fetch_rows` examples.
 
 ## [1.2.0] - 2026-12-05
