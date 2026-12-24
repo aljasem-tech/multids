@@ -36,9 +36,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ "${{ matrix.extras }}" = "" ]; then
-            pip install -e .[local,s3,opensearch,mysql,postgres,ai]
+            pip install -e .[local,s3,opensearch,mysql,postgres]
           else
-            pip install -e .[local,s3,opensearch,mysql,postgres,ai,${{ matrix.extras }}]
+            pip install -e .[local,s3,opensearch,mysql,postgres,${{ matrix.extras }}]
           fi
           pip install pytest pytest-asyncio
 
@@ -172,7 +172,7 @@ jobs:
       - name: Install extras and test deps
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[ai,opensearch]
+          pip install -e .[opensearch]
           pip install pytest pytest-asyncio
 
       - name: Run OpenSearch integration tests

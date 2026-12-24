@@ -7,7 +7,7 @@ OpenSearch, Athena, MySQL, SQL Server, and local files. It emphasizes:
 
 - **Async-first design** with streaming reads/writes
 - **Protocol-based architecture** for extensibility
-- **Lazy imports** for optional dependencies (AI, SQL Server)
+- **Lazy imports** for optional dependencies (OpenSearch, SQL Server)
 - **S3 multipart uploads with resumability** via checkpoint files
 
 ## Architecture & Key Components
@@ -37,11 +37,6 @@ Each connector is in its own module and must implement `close()`:
 `from multids.connectors.s3 import S3Connector`) to prevent loading heavy optional deps (httpx for OpenSearch, aioodbc
 for SQL Server).
 
-### AI Hooks (`src/multids/ai.py`)
-
-Defines `AIClientInterface` protocol with async `generate(prompt, **kwargs)` method. Implementations like `OpenAIClient`
-wrap provider-specific clients (requires `openai` extra: `pip install -e .[ai]`).
-
 ## Developer Workflows
 
 ### Setup
@@ -49,7 +44,7 @@ wrap provider-specific clients (requires `openai` extra: `pip install -e .[ai]`)
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e .[ai]
+pip install -e .[all]
 ```
 
 ### Testing
@@ -178,8 +173,7 @@ S3 code is in `src/multids/connectors/s3.py` (~296 lines). Key features to prese
 | `src/multids/connectors/s3.py`         | S3 with multipart and resume (most complex)          |
 | `src/multids/connectors/sql.py`        | SQLAlchemy-based SQL connectors                      |
 | `src/multids/connectors/opensearch.py` | OpenSearch with scroll and bulk                      |
-| `src/multids/ai.py`                    | AI client interface skeleton                         |
 | `examples/basic_usage.py`              | Minimal async connector example                      |
 | `tests/test_interfaces.py`             | Basic interface imports test                         |
 | `pytest.ini`                           | Test markers (integration) and config                |
-| `pyproject.toml`                       | Poetry config, extras (ai, sqlserver, opensearch)    |
+| `pyproject.toml`                       | Poetry config, extras (s3, sqlserver, opensearch)    |
