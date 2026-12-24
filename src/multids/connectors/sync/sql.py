@@ -335,10 +335,13 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             ``"insert_or_update"`` (default), ``"replace"``, or ``"ignore"``.
             MySQL uses ``ON DUPLICATE KEY UPDATE``, or a plain insert that skips
             duplicate-key errors for ``ignore``;
-            SQLite uses ``INSERT OR REPLACE`` / ``INSERT OR IGNORE``.
+            SQLite uses ``ON CONFLICT DO UPDATE`` / ``INSERT OR IGNORE``, and
+            ``INSERT OR REPLACE`` for ``replace``, which resets columns that
+            are not supplied.
         conflict_columns : list[str]
             Key columns to leave out of the update. Defaults to the discovered
             primary key. MySQL always detects conflicts on any unique key.
+            SQLite does so when this is omitted, which needs SQLite 3.35+.
         conflict_resolution : str
             ``"latest_wins"`` (default) or ``"skip"``.
         """
@@ -395,12 +398,27 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                     f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) "
                     f"VALUES ({', '.join(f':{c}' for c in cols)})"
                 )
-            else:
-                # insert_or_update and replace both map to INSERT OR REPLACE
-                # in SQLite (no native ON CONFLICT upsert without a unique key)
+            elif upsert_mode == "replace" and conflict_resolution == "latest_wins":
+                # Replaces the whole row, so omitted columns are reset.
                 sql = (
                     f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) "
                     f"VALUES ({', '.join(f':{c}' for c in cols)})"
+                )
+            else:
+                if conflict_resolution == "skip":
+                    updates = [
+                        f"{c} = COALESCE(existing.{c}, excluded.{c})"
+                        for c in map(self._quote_identifier, non_key_cols)
+                    ]
+                else:
+                    updates = [f"{c} = excluded.{c}" for c in map(self._quote_identifier, non_key_cols)]
+                # Without a conflict target, SQLite applies the update to any unique key.
+                key = f"({', '.join(map(self._quote_identifier, conflict_columns))}) " if conflict_columns else ""
+                action = f"DO UPDATE SET {', '.join(updates)}" if updates else "DO NOTHING"
+                sql = (
+                    f"INSERT INTO {target} AS existing ({', '.join(quoted_cols)}) "
+                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                    f"ON CONFLICT {key}{action}"
                 )
 
         param_dicts = [dict(zip(cols, tuple(r.get(col) for col in cols))) for r in records_list]
