@@ -3,39 +3,44 @@
 ## Project Overview
 
 **multids** is an async multi-data-source connector library (Python 3.11+) providing pluggable I/O primitives for S3,
-OpenSearch, Athena, MySQL, SQL Server, and local files. It emphasizes:
+OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files. It emphasizes:
 
-- **Async-first design** with streaming reads/writes
+- **Async-first design** with streaming reads/writes, plus a `Sync*` twin for every connector
 - **Protocol-based architecture** for extensibility
-- **Lazy imports** for optional dependencies (OpenSearch, SQL Server)
+- **Optional drivers**: the package and all connector modules import without any extras installed
 - **S3 multipart uploads with resumability** via checkpoint files
 
 ## Architecture & Key Components
 
 ### Core Interfaces (`src/multids/interfaces.py`)
 
-The library uses Protocol-based interfaces (not inheritance):
+The library defines its interfaces as Protocols, which the built-in connectors subclass explicitly:
 
 - **`Readable`**: Methods `read_stream()` → `AsyncByteIterator`, `read_bytes()` → bytes
 - **`Writable`**: Methods `write_stream(stream, ...)`, `write_bytes(data, ...)`
-- **`Connector`**: Base protocol with required `close()` async method and optional `ping()`
+- **`Connector`**: Base protocol with required `close()` async method and optional `ping()`; also declares the
+  unified `read()`, `write()`, `bulk_write()`, `delete()`, `upsert()`, and `discover_schema()` methods
+- **`SyncConnector`**, **`SyncReadable`**, **`SyncWritable`**: Synchronous equivalents
 
-Implementations combine these (e.g., `S3Connector(Connector, Readable, Writable)`).
+Implementations combine these (e.g., `S3Connector(AsyncConnectorContext, Connector, Readable, Writable)`). Shared result
+and capability types live in `src/multids/contracts.py`.
 
 ### Connector Implementations (`src/multids/connectors/`)
 
-Each connector is in its own module and must implement `close()`:
+Each connector is in its own module and must implement `close()`. Sync twins live in `connectors/sync/`; keep both in
+step when changing behaviour.
 
 - **`S3Connector`**: Multipart uploads with configurable `part_size` (8 MiB default), `min_multipart_upload_size` (5 MiB
   default), checkpoint-based resume via `checkpoint_path` parameter
-- **`LocalConnector`**: File I/O using `aiofiles` with 64 KiB chunk size
-- **`SQLConnectorBase`** / **`MySQLConnector`** / **`MSSQLConnector`**: Bulk operations via SQLAlchemy 2.0
+- **`LocalConnector`**: File I/O using `aiofiles` with a 64 KiB default read chunk size
+- **`SQLConnectorBase`** / **`MySQLConnector`**: Bulk operations via SQLAlchemy 2.0
+- **`PostgreSQLConnector`**: Uses `asyncpg` directly, with COPY-based bulk inserts (sync: `psycopg2`)
+- **`MSSQLConnector`**: Uses `aioodbc` directly (sync: `pyodbc`); the drivers install only on Python < 3.12
 - **`OpenSearchConnector`**: Bulk indexing, scroll-based search, retry logic
 - **`AthenaConnector`**: Query execution via AWS Athena
 
-**Import pattern**: Avoid importing at package level. Import specific modules directly (e.g.,
-`from multids.connectors.s3 import S3Connector`) to prevent loading heavy optional deps (httpx for OpenSearch, aioodbc
-for SQL Server).
+**Import pattern**: Import from the specific module (e.g., `from multids.connectors.s3 import S3Connector`). The async
+connectors are also exported from `multids.connectors`, and the sync ones from `multids.connectors.sync`.
 
 ## Developer Workflows
 
@@ -50,19 +55,21 @@ pip install -e .[all]
 ### Testing
 
 ```powershell
-pytest                          # Run all tests
-pytest -m integration           # Run only integration tests (require external services)
-pytest tests/test_s3_*.py       # Run specific test file
+pytest                          # Run all tests; integration tests skip when services are not configured
+pytest tests/integration        # Run only integration tests (require external services)
+pytest tests/test_postgres.py   # Run a specific test file
 ```
 
 **Test structure**: Unit tests mock clients (see `DummyClient` in `test_s3_multipart.py`). Integration tests in
-`tests/integration/` require live services. Markers: `@pytest.mark.integration`.
+`tests/integration/` require live services, configured through environment variables. Most are marked
+`@pytest.mark.real_integration`; some OpenSearch tests use `@pytest.mark.integration`.
 
 ### Code Quality
 
-- **Formatter**: Black (88 char line length)
+- **Formatter**: Black (119 char line length)
 - **Linter**: Ruff (E, F, W, C90, N rules)
 - **Import sorter**: isort
+- **Type checker**: mypy (`mypy src/multids`)
 - Run via pre-commit or manually: `black .`, `ruff check .`, `isort .`
 
 ### Examples
@@ -74,7 +81,8 @@ behavior and as integration test references.
 
 ### Async Generators for Streaming
 
-All read methods yield `AsyncIterator[bytes]`. Prefer this over reading entire payloads into memory:
+`read_stream()` yields bytes in chunks, and record methods such as `fetch_rows()` usually yield dictionaries. Prefer
+streaming over reading entire payloads into memory:
 
 ```python
 async def read_stream(self, ...):
@@ -86,20 +94,32 @@ async def read_stream(self, ...):
             yield chunk
 ```
 
-### Lazy Import of Heavy Dependencies
+### Optional Dependencies
 
-Imports like `aioboto3`, `httpx`, `aioodbc` are only loaded when connectors are instantiated, not at module import:
+Importing a connector module must never fail because a driver is missing. Guard the import, either at module level or in
+`__init__`:
 
 ```python
-def __init__(self):
-    try:
-        import aioboto3 as _aioboto3
-        self._session = _aioboto3.Session()
-    except Exception:
-        self._session = None
+try:
+    import asyncpg
+except ImportError:
+    asyncpg = None
 ```
 
-Raise `RuntimeError` at method call time if dependency is missing.
+Raise `ConnectorDependencyError` with the install hint when the driver is first needed:
+
+```python
+if asyncpg is None:
+    raise ConnectorDependencyError("asyncpg is required; install it with `pip install multids[postgres]`")
+```
+
+### Errors and Retries
+
+- Backend failures must surface as the types in `src/multids/errors.py`. Convert backend exceptions with the helpers in
+  `src/multids/error_mapping.py` and use `raise ... from exc`.
+- Re-raise `asyncio.CancelledError` before any generic `except Exception`.
+- Wrap backend calls in `run_operation` / `run_operation_sync` (`src/multids/reliability.py`) for retries, timeouts, and
+  telemetry. Pass `retry=False` for non-idempotent operations.
 
 ### S3 Checkpoint Format (JSON)
 
@@ -132,29 +152,33 @@ Connectors use sensible defaults. Common patterns:
 
 ## Documentation & Examples
 
-- **`README.md`**: Overview, S3 resume semantics, checkpoint format
+- **`README.md`**: Overview, examples for each backend, S3 resume semantics
 - **`docs/quickstart.md`**: Installation, basic examples
-- **`docs/usage.md`**: Advanced patterns (S3 resume, OpenSearch scroll, MySQL bulk insert)
-- **`examples/`**: Runnable demos for each connector
+- **`docs/usage.md`**: Advanced patterns (S3 resume, OpenSearch scroll, MySQL bulk insert, SQL Server, Athena)
+- **`docs/api.md`**: Method signatures, errors, contracts
+- **`examples/`**: Demos for local files, S3, MySQL, and OpenSearch
 
-Docs are markdown-based; view with any renderer or `python -m http.server`.
+Docs are built with MkDocs (`mkdocs.yml`). Check Python snippets with `python tools/validate_docs.py`.
 
 ## Common Tasks
 
 ### Adding a New Connector
 
-1. Create `src/multids/connectors/newconnector.py`
-2. Implement `Connector` protocol (must have `async close()`)
-3. Optionally implement `Readable` and/or `Writable` protocols
-4. Add to `__all__` in `src/multids/connectors/__init__.py`
-5. Create unit tests in `tests/test_newconnector.py` (mock external client)
-6. Optional: Add integration test in `tests/integration/`
+1. Create `src/multids/connectors/newconnector.py` and its twin in `src/multids/connectors/sync/`
+2. Implement the `Connector` / `SyncConnector` protocols (must have `close()`) and the `capabilities` property
+3. Optionally implement the `Readable` and/or `Writable` protocols
+4. Export both classes from the `__init__.py` files in `connectors/` and `connectors/sync/`
+5. Register them in `src/multids/plugins.py` and add their settings to `src/multids/config.py`
+6. Add the driver as an extra in `pyproject.toml`, including `all`
+7. Create unit tests (mock the external client) and extend `tests/test_contract_conformance.py`
+8. Optional: Add an integration test in `tests/integration/`
+9. Update `README.md`, `docs/`, and `CHANGELOG.md`
 
 ### Extending S3 Connector Features
 
-S3 code is in `src/multids/connectors/s3.py` (~296 lines). Key features to preserve:
+S3 code is in `src/multids/connectors/s3.py`. Key features to preserve:
 
-- Multipart upload concurrency via `asyncio.gather()`
+- Multipart upload concurrency via `asyncio` tasks bounded by `max_concurrency`
 - Checkpoint-based resume logic
 - Spill-to-disk for large parts (see `spill_to_disk_threshold`)
 - Progress callbacks at part and overall level
@@ -163,17 +187,27 @@ S3 code is in `src/multids/connectors/s3.py` (~296 lines). Key features to prese
 
 - Use `pytest -vv` for verbose output
 - Mock clients (like `DummyClient`) allow offline testing
-- Integration tests require live services; skip with `-m "not integration"`
+- Integration tests require live services; skip with
+  `-m "not integration and not real_integration"`
 
 ## Key Files Reference
 
-| File                                   | Purpose                                              |
-|----------------------------------------|------------------------------------------------------|
-| `src/multids/interfaces.py`            | Protocol definitions (Readable, Writable, Connector) |
-| `src/multids/connectors/s3.py`         | S3 with multipart and resume (most complex)          |
-| `src/multids/connectors/sql.py`        | SQLAlchemy-based SQL connectors                      |
-| `src/multids/connectors/opensearch.py` | OpenSearch with scroll and bulk                      |
-| `examples/basic_usage.py`              | Minimal async connector example                      |
-| `tests/test_interfaces.py`             | Basic interface imports test                         |
-| `pytest.ini`                           | Test markers (integration) and config                |
-| `pyproject.toml`                       | Poetry config, extras (s3, sqlserver, opensearch)    |
+| File                                   | Purpose                                           |
+|----------------------------------------|---------------------------------------------------|
+| `src/multids/interfaces.py`            | Connector protocols, async and sync               |
+| `src/multids/contracts.py`             | Shared result, capability, and schema types       |
+| `src/multids/errors.py`                | Public error types                                |
+| `src/multids/error_mapping.py`         | Backend exception mapping                         |
+| `src/multids/reliability.py`           | Retries, timeouts, circuit breaker, health checks |
+| `src/multids/schema.py`                | Type mapping, validation, and coercion            |
+| `src/multids/workflows.py`             | Copy and resumable transfer between connectors    |
+| `src/multids/plugins.py`               | Connector registry and factories                  |
+| `src/multids/config.py`                | YAML/JSON configuration                           |
+| `src/multids/connectors/s3.py`         | S3 with multipart and resume (most complex)       |
+| `src/multids/connectors/sql.py`        | SQLAlchemy-based SQL connectors                   |
+| `src/multids/connectors/postgres.py`   | PostgreSQL via asyncpg                            |
+| `src/multids/connectors/opensearch.py` | OpenSearch with scroll and bulk                   |
+| `examples/basic_usage.py`              | Minimal async connector example                   |
+| `tests/test_contract_conformance.py`   | Protocol checks for the built-in connectors       |
+| `pytest.ini`                           | Test markers and config                           |
+| `pyproject.toml`                       | Poetry config, extras, and tool settings          |
