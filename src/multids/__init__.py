@@ -8,6 +8,7 @@ __all__ = [
     "errors",
     "health",
     "interfaces",
+    "models",
     "plugins",
     "reliability",
     "schema",
@@ -17,8 +18,26 @@ __all__ = [
     "TransferResult",
     "TransferCursor",
     "stream_transfer",
+    "to_dict",
+    "from_dict",
+    "validate_record",
+    "is_model_type",
+    "TypedRecordReader",
+    "TypedRecordWriter",
+    "BaseModel",
+    "ValidationError",
 ]
 __version__ = "1.2.0"
 
 from . import interfaces  # re-exported for convenience
+from .models import (  # noqa: F401
+    BaseModel,
+    TypedRecordReader,
+    TypedRecordWriter,
+    ValidationError,
+    from_dict,
+    is_model_type,
+    to_dict,
+    validate_record,
+)
 from .workflows import TransferCursor, TransferResult, stream_transfer, transfer

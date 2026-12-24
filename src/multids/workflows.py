@@ -12,10 +12,23 @@ import json
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Mapping, Optional, TypeVar, cast
+from typing import (
+    Any,
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Optional,
+    Type,
+    TypeVar,
+    cast,
+)
 
 from .contracts import SchemaDescription
 from .interfaces import Readable, Writable
+from .models import ValidationError, from_dict, to_dict
 from .schema import PERMISSIVE, STRICT, _coerce_value, validate_records
 
 T = TypeVar("T")
@@ -703,6 +716,31 @@ async def _flush_pending(
         in_flight.append(task)
 
 
+def _validate_record(
+    model_type: Any,
+    data: Mapping[str, Any],
+    *,
+    strict: bool,
+    mode: str,
+    errors: list[str],
+) -> Optional[Mapping[str, Any]]:
+    """Validate ``data`` against ``model_type`` and return a dict, or ``None`` to skip.
+
+    In ``STRICT`` mode, validation errors raise ``ValueError``. In ``PERMISSIVE``
+    mode, errors are appended to ``errors`` and ``None`` is returned so the caller
+    can skip the record.
+    """
+    try:
+        model = from_dict(model_type, data, strict=strict)
+        return to_dict(model)
+    except (ValidationError, TypeError) as exc:
+        message = str(exc)
+        if mode == STRICT:
+            raise ValueError(message)
+        errors.append(message)
+        return None
+
+
 async def transfer(  # noqa: C901
     source: Any,
     destination: Any,
@@ -720,6 +758,9 @@ async def transfer(  # noqa: C901
     auto_convert: bool = True,
     field_types: Optional[dict[str, str]] = None,
     validation_mode: str = PERMISSIVE,
+    source_model: Optional[Type[Any]] = None,
+    destination_model: Optional[Type[Any]] = None,
+    strict: bool = False,
     progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]] = None,
     cancel_event: Optional[asyncio.Event] = None,
     checkpoint_path: Optional[str] = None,
@@ -798,6 +839,17 @@ async def transfer(  # noqa: C901
     validation_mode:
         Either ``"strict"`` or ``"permissive"`` (default). In strict mode,
         validation errors raise ``ValueError`` before any batch is written.
+    source_model:
+        Optional Pydantic model or dataclass type. When set, each source record
+        is deserialized and validated against this model before processing.
+        Invalid records are handled per ``validation_mode`` / ``strict``.
+    destination_model:
+        Optional Pydantic model or dataclass type. When set, each processed
+        record is deserialized and validated against this model before writing.
+        The model is serialized back to a dict for the actual write.
+    strict:
+        When True, Pydantic model validation uses strict mode. Dataclasses are
+        always constructed non-strictly.
     progress:
         Optional progress callback invoked after each batch.
     cancel_event:
@@ -841,7 +893,10 @@ async def transfer(  # noqa: C901
     destination_kwargs = destination_kwargs or {}
 
     src_target, dst_target = _resolve_transfer_targets(
-        source_target, source_args, destination_target, destination_args
+        source_target,
+        source_args,
+        destination_target,
+        destination_args,
     )
 
     source_schema, dest_schema = await _discover_transfer_schemas(
@@ -854,6 +909,15 @@ async def transfer(  # noqa: C901
     if validation_mode == STRICT and dest_schema is not None and dest_schema.fields:
         # Read all records into a list for validation.
         all_records = [record async for record in source.read(src_target, **source_kwargs)]
+        # Validate source records against source_model if provided.
+        if source_model is not None:
+            validated_records: list[Any] = []
+            for record in all_records:
+                try:
+                    validated_records.append(to_dict(from_dict(source_model, record, strict=strict)))
+                except (ValidationError, TypeError) as exc:
+                    raise ValueError(str(exc))
+            all_records = validated_records
         validation = validate_records(dest_schema, all_records, mode=STRICT)
         if not validation.valid:
             raise ValueError("; ".join(validation.errors))
@@ -861,6 +925,8 @@ async def transfer(  # noqa: C901
     else:
         records = source.read(src_target, **source_kwargs)
         record_iter = _normalize_records(records)
+
+    validation_errors: list[str] = []
 
     store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
 
@@ -884,7 +950,26 @@ async def transfer(  # noqa: C901
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError()
 
+        # Validate source record against source_model (if provided).
+        if source_model is not None:
+            validated = _validate_record(
+                source_model, record, strict=strict, mode=validation_mode, errors=validation_errors
+            )
+            if validated is None:
+                continue
+            record = validated
+
         mapped = await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
+
+        # Validate processed record against destination_model (if provided).
+        if destination_model is not None:
+            validated = _validate_record(
+                destination_model, mapped, strict=strict, mode=validation_mode, errors=validation_errors
+            )
+            if validated is None:
+                continue
+            mapped = validated
+
         pending.append(mapped)
 
         if cursor_field:
@@ -1001,6 +1086,9 @@ async def stream_transfer(  # noqa: C901
     auto_convert: bool = True,
     field_types: Optional[dict[str, str]] = None,
     validation_mode: str = PERMISSIVE,
+    source_model: Optional[Type[Any]] = None,
+    destination_model: Optional[Type[Any]] = None,
+    strict: bool = False,
     cancel_event: Optional[asyncio.Event] = None,
     checkpoint_path: Optional[str] = None,
     resume: bool = False,
@@ -1039,7 +1127,10 @@ async def stream_transfer(  # noqa: C901
     destination_kwargs = destination_kwargs or {}
 
     src_target, dst_target = _resolve_transfer_targets(
-        source_target, source_args, destination_target, destination_args
+        source_target,
+        source_args,
+        destination_target,
+        destination_args,
     )
 
     source_schema, dest_schema = await _discover_transfer_schemas(
@@ -1051,6 +1142,15 @@ async def stream_transfer(  # noqa: C901
     # Validate all records up front in strict mode.
     if validation_mode == STRICT and dest_schema is not None and dest_schema.fields:
         all_records = [record async for record in source.read(src_target, **source_kwargs)]
+        # Validate source records against source_model if provided.
+        if source_model is not None:
+            validated_records: list[Any] = []
+            for record in all_records:
+                try:
+                    validated_records.append(to_dict(from_dict(source_model, record, strict=strict)))
+                except (ValidationError, TypeError) as exc:
+                    raise ValueError(str(exc))
+            all_records = validated_records
         validation = validate_records(dest_schema, all_records, mode=STRICT)
         if not validation.valid:
             raise ValueError("; ".join(validation.errors))
@@ -1058,6 +1158,8 @@ async def stream_transfer(  # noqa: C901
     else:
         records = source.read(src_target, **source_kwargs)
         record_iter = _normalize_records(records)
+
+    validation_errors: list[str] = []
 
     store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
 
@@ -1081,7 +1183,25 @@ async def stream_transfer(  # noqa: C901
         if cancel_event is not None and cancel_event.is_set():
             raise asyncio.CancelledError()
 
+        # Validate source record against source_model (if provided).
+        if source_model is not None:
+            validated = _validate_record(
+                source_model, record, strict=strict, mode=validation_mode, errors=validation_errors
+            )
+            if validated is None:
+                continue
+            record = validated
+
         mapped = await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
+
+        # Validate processed record against destination_model (if provided).
+        if destination_model is not None:
+            validated = _validate_record(
+                destination_model, mapped, strict=strict, mode=validation_mode, errors=validation_errors
+            )
+            if validated is None:
+                continue
+            mapped = validated
 
         # Track cursor value for this record.
         if cursor_field:
