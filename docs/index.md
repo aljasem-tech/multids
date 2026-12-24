@@ -1,7 +1,7 @@
 # multids
 
-Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, SQL Server, and local files — with a
-single, consistent API for streaming, bulk I/O, resumable uploads, and AI enrichment.
+Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files —
+with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
 
 Install and run your first connector:
 
@@ -26,7 +26,7 @@ asyncio.run(main())
 ## Start here
 
 - [Quickstart](quickstart.md) — install, then S3, OpenSearch, SQL, sync usage, and error handling
-- [Usage](usage.md) — patterns for every backend, including multipart resume, pagination, and AI enrichment
+- [Usage](usage.md) — patterns for every backend, including multipart resume and pagination
 
 ## Guides
 

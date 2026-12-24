@@ -7,8 +7,8 @@
 [![Python](https://img.shields.io/pypi/pyversions/multids)](https://pypi.org/project/multids/)
 [![License](https://img.shields.io/github/license/aljasem-tech/multids)](https://github.com/aljasem-tech/multids/blob/main/LICENSE)
 
-Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, SQL Server, and local files — with a
-single, consistent API for streaming, bulk I/O, resumable uploads, and AI enrichment.
+Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files —
+with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
 
 `multids` gives you one interface for many backends. Write a pipeline once, then point it at local files for testing
 and at S3 or a database for production. Every connector supports both async and sync usage, typed errors, automatic
@@ -50,7 +50,6 @@ pip install 'multids[mysql]'            # MySQL (asyncmy + SQLAlchemy)
 pip install 'multids[postgres]'         # PostgreSQL (asyncpg + psycopg2)
 pip install 'multids[sqlserver]'        # SQL Server (aioodbc + pyodbc)
 pip install 'multids[local]'            # Local files (aiofiles)
-pip install 'multids[ai]'               # OpenAI-compatible AI hooks
 
 # Or install everything:
 pip install 'multids[all]'
@@ -220,10 +219,10 @@ committed part instead of restarting from byte 0.
 
 ---
 
-## SQL connectors (MySQL, SQL Server)
+## SQL connectors (MySQL, PostgreSQL, SQL Server)
 
-SQL connectors provide `execute`, `fetch_rows`, `bulk_insert`, and record-streaming helpers. They use SQLAlchemy
-under the hood and create their engine lazily on first use.
+SQL connectors provide `execute`, `fetch_rows`, `bulk_insert`, and record-streaming helpers. The MySQL
+connectors use SQLAlchemy under the hood and create their engine lazily on first use.
 
 ```python
 import asyncio
@@ -237,8 +236,7 @@ async def main():
     result = await mysql.bulk_insert("users", rows, chunk_size=200)
     print(f"Inserted {result.items_written} rows")
 
-    fetched = await mysql.fetch_rows("SELECT id, name FROM users LIMIT 10")
-    for row in fetched:
+    async for row in mysql.fetch_rows("SELECT id, name FROM users LIMIT 10"):
         print(row)
 
     await mysql.close()
@@ -254,7 +252,7 @@ from multids.connectors.sync.sql import SyncMySQLConnector
 
 mysql = SyncMySQLConnector("mysql+pymysql://user:pass@localhost:3306/db")
 mysql.bulk_insert("users", [{"id": 1, "name": "alice"}], chunk_size=100)
-rows = mysql.fetch_rows("SELECT id, name FROM users")
+rows = list(mysql.fetch_rows("SELECT id, name FROM users"))
 mysql.close()
 ```
 
@@ -295,8 +293,8 @@ async def main():
     result = await pg.bulk_insert("users", rows)
     print(f"Inserted {result.items_written} rows via COPY")
 
-    # Streaming reads with $1-style parameters
-    async for row in pg.fetch_rows("SELECT * FROM users WHERE id > $1", 100):
+    # $1-style placeholders are filled from keyword arguments, in order
+    async for row in pg.fetch_rows("SELECT * FROM users WHERE id > $1", min_id=100):
         print(row)
 
     await pg.close()
@@ -385,36 +383,6 @@ for hit in oc.scroll("my-index", {"query": {"match_all": {}}}):
     print(hit)
 
 oc.close()
-```
-
----
-
-## AI enrichment
-
-`multids.ai` provides a pluggable text-generation interface that works with any OpenAI-compatible client. Use it to
-enrich records before indexing them:
-
-```python
-import asyncio
-from openai import AsyncOpenAI
-from multids.ai import OpenAIClient
-from multids.connectors.opensearch import OpenSearchConnector
-
-
-async def main():
-    ai = OpenAIClient(AsyncOpenAI())
-    oc = OpenSearchConnector("http://localhost:9200")
-
-    docs = [{"id": "1", "text": "OpenSearch + AI"}]
-    for doc in docs:
-        response = await ai.generate(doc["text"], model="gpt-4o-mini")
-        doc["summary"] = response["content"]
-
-    await oc.bulk_index("my-index", docs)
-    await oc.close()
-
-
-asyncio.run(main())
 ```
 
 ---

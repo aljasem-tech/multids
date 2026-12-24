@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `PostgreSQLConnector` is now exported from `multids.connectors`.
+
+### Fixed
+
+- **Documentation:** removed references to the deleted `multids.ai` module and corrected the MySQL and PostgreSQL `fetch_rows` examples.
+
 ## [1.2.0] - 2026-12-05
 
 ### Added

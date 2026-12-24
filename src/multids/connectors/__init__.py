@@ -10,6 +10,7 @@ from .athena import AthenaConnector
 from .local import LocalConnector
 from .mssql import MSSQLConnector
 from .opensearch import OpenSearchConnector
+from .postgres import PostgreSQLConnector
 from .s3 import S3Connector
 from .sql import MySQLConnector, SQLConnectorBase
 
@@ -18,6 +19,7 @@ __all__ = [
     "LocalConnector",
     "SQLConnectorBase",
     "MySQLConnector",
+    "PostgreSQLConnector",
     "OpenSearchConnector",
     "AthenaConnector",
     "MSSQLConnector",

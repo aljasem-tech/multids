@@ -31,3 +31,11 @@ def test_opensearch_connector_import():
     OpenSearchConnector = _import_or_skip("OpenSearchConnector", "multids.connectors.opensearch")  # noqa: N806
     oc = OpenSearchConnector("http://localhost:9200")
     assert hasattr(oc, "bulk_index")
+
+
+def test_postgres_connector_exported_from_package():
+    import multids.connectors as connectors
+    from multids.connectors.postgres import PostgreSQLConnector
+
+    assert connectors.PostgreSQLConnector is PostgreSQLConnector
+    assert "PostgreSQLConnector" in connectors.__all__

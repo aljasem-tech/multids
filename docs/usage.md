@@ -151,8 +151,7 @@ async def bulk_insert():
     result = await mysql.bulk_insert("users", rows, chunk_size=200)
     print(f"Inserted {result.items_written} rows")
 
-    fetched = await mysql.fetch_rows("SELECT id, name FROM users LIMIT 10")
-    for row in fetched:
+    async for row in mysql.fetch_rows("SELECT id, name FROM users LIMIT 10"):
         print(row)
 
     await mysql.close()
@@ -169,7 +168,7 @@ from multids.connectors.sync.sql import SyncMySQLConnector
 mysql = SyncMySQLConnector("mysql+pymysql://user:pass@localhost:3306/db")
 
 mysql.bulk_insert("users", [{"id": 1, "name": "alice"}], chunk_size=100)
-rows = mysql.fetch_rows("SELECT id, name FROM users")
+rows = list(mysql.fetch_rows("SELECT id, name FROM users"))
 mysql.close()
 ```
 
