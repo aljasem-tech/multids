@@ -27,7 +27,7 @@ __all__ = [
     "BaseModel",
     "ValidationError",
 ]
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 from . import interfaces  # re-exported for convenience
 from .models import (  # noqa: F401

@@ -7,14 +7,32 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-24
+
 ### Added
 
-- `PostgreSQLConnector` is now exported from `multids.connectors`.
+- **Universal transfer API:** `transfer()` now supports explicit `source_target`/`destination_target`, field renaming (`schema_mapping`), per-record `transform`, `progress` callbacks, cancellation (`cancel_event`), and concurrent batch writes (`concurrency`). `transfer`, `TransferResult`, `TransferCursor`, and `stream_transfer` are exported from `multids`.
+- **Streaming transfers:** `stream_transfer()` yields a `TransferProgress` snapshot after each batch. Both transfer functions can store a cursor value in the checkpoint (`cursor_field`).
+- **Type conversion and validation:** `TypeConverter`, `convert_type()`, and `validate_records()` in `multids.schema`, plus `auto_convert`, `field_types`, and `validation_mode` (`strict`/`permissive`) for transfers.
 - **Typed models:** `multids.models` converts records to and from Pydantic models and dataclasses, with `TypedRecordReader` and `TypedRecordWriter` wrappers. `transfer()` and `stream_transfer()` accept `source_model` and `destination_model`, and report invalid records through `records_skipped` and `validation_errors`.
+- **Upsert strategies:** `upsert()` accepts `upsert_mode` and `conflict_resolution` (see `UpsertMode` and `ConflictResolution` in `multids.contracts`), including native upserts for PostgreSQL, MySQL, and SQL Server.
+- **Configuration files:** `multids.config` loads and saves YAML/JSON connector configuration with environment variable substitution.
+- **Health endpoints:** `multids.health` aggregates connector health and builds `/healthz` and `/ready` responses.
+- **S3:** `list_buckets()` and `generate_presigned_url()`, async and sync.
+- **OpenSearch:** query builders (`build_match_query()`, `build_term_query()`, `build_range_query()`, `build_bool_query()`, `build_match_all()`) and index, alias, and settings management, async and sync.
+- `PostgreSQLConnector` is now exported from `multids.connectors`.
+
+### Changed
+
+- `transfer()` returns a `TransferResult` instead of a `RecordCopyResult`. `records_copied` and `batches_written` are unchanged; `checkpoint` is no longer available on the result.
+- `transfer()` converts values to the destination's types when its schema can be discovered. Pass `auto_convert=False` to keep the previous behaviour.
+- `transfer(concurrency=...)` now writes batches in parallel. Earlier versions accepted the option but ran sequentially.
+- `upsert()` on the PostgreSQL, MySQL, and SQL Server connectors now updates existing rows. It previously fell back to a plain bulk insert.
+- `pydantic` and `pyyaml` are now required dependencies.
 
 ### Fixed
 
-- **Transfer resume:** resuming more than once no longer copies records again, and resuming a failed transfer with `concurrency` above 1 no longer loses records.
+- **Transfer resume:** resuming the same transfer more than once no longer copies records again.
 - **Documentation:** removed references to the deleted `multids.ai` module and corrected the MySQL and PostgreSQL `fetch_rows` examples.
 
 ## [1.2.0] - 2026-12-05
