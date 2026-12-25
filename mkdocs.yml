@@ -17,6 +17,7 @@ nav:
       - Reliability & Observability: observability.md
       - Support & Compatibility: support.md
       - API Reference: api.md
+      - Write Your Own Connector: plugins.md
       - Migration Guide: migration.md
   - Design:
       - Retry Safety & Idempotency: phase2-contract.md
