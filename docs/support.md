@@ -64,11 +64,11 @@ never fail a local or PR run.
 
 ### Benchmarks
 
-Reproducible benchmarks for S3 transfer, SQL batch inserts and OpenSearch bulk
+Reproducible benchmarks for S3 transfer, inserts and upserts on each database, and OpenSearch bulk
 indexing live in `benchmarks/`, driven by `tools/benchmarks.py`:
 
 ```bash
-# Record results (SQL/SQLite runs offline; S3/OpenSearch run when configured)
+# Record results (SQL/SQLite runs offline; the others run when configured)
 python tools/benchmarks.py --output benchmarks/results.json
 
 # Compare against the committed baseline and fail on material regressions
@@ -81,8 +81,19 @@ python tools/benchmarks.py --compare benchmarks/baseline.json --tolerance 0.25
 | ------------------ | -------------- | ------------------ |
 | `sql_batch_sqlite` | 408,313 rows/s | SQLite (stdlib)    |
 | `s3_transfer`      | ~96.3 MiB/s    | MinIO (pgsty/silo) |
-| `opensearch_bulk`  | 11,407 docs/s  | OpenSearch 2.9.0   |
+| `opensearch_bulk`  | 8,274 docs/s   | OpenSearch 2.9.0   |
 
-The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the S3 and OpenSearch entries are recorded by
-the `Benchmarks` workflow when those services are available. A throughput regression beyond `--tolerance` (default
+Rows per second with the async connectors, for 20,000 small rows:
+
+| Database   | `bulk_insert` | `upsert` of existing rows |
+| ---------- | ------------- | ------------------------- |
+| PostgreSQL | 214,856       | 7,337                     |
+| MySQL      | 72,006        | 102,970                   |
+| SQL Server | 75,114        | 2,517                     |
+
+The databases run in containers on the same machine as the test, so there is almost no network delay. Expect lower
+numbers over a network, above all for upserts on PostgreSQL and SQL Server, which send one statement per row.
+
+The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the other entries are recorded by the
+`Benchmarks` workflow. A throughput regression beyond `--tolerance` (default
 25%) fails the benchmark job.

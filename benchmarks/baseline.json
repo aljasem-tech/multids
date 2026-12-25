@@ -39,6 +39,72 @@
       "seconds": 0.604,
       "throughput": 8274.2,
       "unit": "docs"
+    },
+    {
+      "backend": "postgres",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "postgres_insert",
+      "seconds": 0.093,
+      "throughput": 214855.8,
+      "unit": "rows"
+    },
+    {
+      "backend": "postgres",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "postgres_upsert",
+      "seconds": 2.726,
+      "throughput": 7337.1,
+      "unit": "rows"
+    },
+    {
+      "backend": "mysql",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "mysql_insert",
+      "seconds": 0.278,
+      "throughput": 72005.5,
+      "unit": "rows"
+    },
+    {
+      "backend": "mysql",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "mysql_upsert",
+      "seconds": 0.194,
+      "throughput": 102969.6,
+      "unit": "rows"
+    },
+    {
+      "backend": "mssql",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "mssql_insert",
+      "seconds": 0.266,
+      "throughput": 75114.2,
+      "unit": "rows"
+    },
+    {
+      "backend": "mssql",
+      "details": {
+        "note": "Recorded by CI against a container on the same runner."
+      },
+      "items": 20000,
+      "name": "mssql_upsert",
+      "seconds": 7.946,
+      "throughput": 2517.1,
+      "unit": "rows"
     }
   ]
 }

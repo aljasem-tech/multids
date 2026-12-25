@@ -31,9 +31,8 @@ python tools/benchmarks.py --compare benchmarks/baseline.json --tolerance 0.25
 ```
 
 `baseline.json` holds recorded results. The SQL/SQLite baseline is reproducible
-on any machine with SQLAlchemy. S3 and OpenSearch entries were recorded by the
-`Benchmarks` workflow (`.github/workflows/benchmarks.yml`) against MinIO and
-OpenSearch 2.9.0; a throughput of `0` means "not measured here".
+on any machine with SQLAlchemy. The other entries were recorded by the
+`Benchmarks` workflow (`.github/workflows/benchmarks.yml`) against containers; a throughput of `0` means "not measured here".
 
 ### Recorded baseline (Python 3.11.18, ubuntu-latest)
 
@@ -41,7 +40,9 @@ OpenSearch 2.9.0; a throughput of `0` means "not measured here".
 | ------------------ | ---------------- | -------------------------------------- |
 | `sql_batch_sqlite` | 408,313 rows/s   | 20,000 rows, SQLite                   |
 | `s3_transfer`      | ~96.3 MiB/s      | 64 MiB, 8 MiB parts, MinIO             |
-| `opensearch_bulk`  | 11,407 docs/s    | 5,000 docs, 500/chunk, OpenSearch 2.9  |
+| `opensearch_bulk`  | 8,274 docs/s     | 5,000 docs, 500/chunk, OpenSearch 2.9  |
+
+The database results are in [docs/support.md](../docs/support.md#benchmarks).
 
 ### Service configuration
 
@@ -49,6 +50,7 @@ OpenSearch 2.9.0; a throughput of `0` means "not measured here".
 | ------------------ | ------------------------------------------------------------------------ |
 | `sql_batch_sqlite` | nothing (stdlib `sqlite3` via SQLAlchemy)                                |
 | `s3_transfer`      | `MULTIDS_S3_TEST_BUCKET`, AWS credentials, optional `AWS_ENDPOINT_URL`   |
+| `postgres_*`, `mysql_*`, `mssql_*` | `MULTIDS_POSTGRES_URL`, `MULTIDS_MYSQL_URL`, `MULTIDS_MSSQL_DSN` |
 | `opensearch_bulk`  | `OPENSEARCH_URL`, optional `OPENSEARCH_USERNAME`/`OPENSEARCH_PASSWORD`   |
 
 ### Reproducibility notes
