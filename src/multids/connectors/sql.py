@@ -17,7 +17,7 @@ from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import BatchTimeout, RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, split_table_name, to_sql_param
+from ..schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
 from ..telemetry import Telemetry
 
 try:
@@ -51,10 +51,6 @@ async def _aiter(records: Iterable[T] | AsyncIterator[T]) -> AsyncIterator[T]:
     else:
         for record in records:  # type: ignore[union-attr]
             yield record
-
-
-def _bind(params: Mapping[str, Any]) -> dict[str, Any]:
-    return {name: to_sql_param(value) for name, value in params.items()}
 
 
 def _affected_rows(result: Any) -> int:
@@ -184,7 +180,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
 
             async def stream() -> Any:
                 try:
-                    return await conn.stream(text(query), _bind(params))
+                    return await conn.stream(text(query), to_sql_params(params))
                 except ConnectorDependencyError:
                     raise
                 except asyncio.CancelledError:
@@ -210,7 +206,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         async def run() -> WriteResult:
             try:
                 async with self._get_engine().begin() as conn:  # type: ignore
-                    result = await conn.execute(text(statement), _bind(params))
+                    result = await conn.execute(text(statement), to_sql_params(params))
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -250,7 +246,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             try:
                 async with self._get_engine().begin() as conn:  # type: ignore
                     for params in params_iter:
-                        result = await conn.execute(text(statement), _bind(params))
+                        result = await conn.execute(text(statement), to_sql_params(params))
                         total += _affected_rows(result)
             except ConnectorDependencyError:
                 raise
@@ -273,7 +269,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
     async def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            params = [_bind(record) for record in group]
+            params = [to_sql_params(record) for record in group]
             await conn.execute(self._insert_statement(table, columns), params)
 
     async def bulk_insert(
@@ -493,7 +489,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         # MySQL sends many rows in one statement, except for "ignore", which handles duplicates row by row.
         size = _UPSERT_ROWS if is_mysql and upsert_mode != "ignore" else 1
         statements = [
-            (_build_sql(cols), [_bind(row) for row in rows]) for cols, rows in group_by_columns(records_list)
+            (_build_sql(cols), [to_sql_params(row) for row in rows]) for cols, rows in group_by_columns(records_list)
         ]
 
         async def run() -> BulkWriteResult:

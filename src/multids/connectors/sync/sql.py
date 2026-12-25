@@ -22,7 +22,7 @@ from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_param
+from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
 from ...telemetry import Telemetry
 
 _BACKEND = "sql"
@@ -33,10 +33,6 @@ _UPSERT_ROWS = 1_000
 
 def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
-
-
-def _bind(params: Mapping[str, Any]) -> dict[str, Any]:
-    return {name: to_sql_param(value) for name, value in params.items()}
 
 
 def _affected_rows(result: Any) -> int:
@@ -141,7 +137,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         try:
             with self._get_engine().connect() as conn:  # type: ignore
                 # stream_results=True might be needed for server-side cursors depending on driver
-                result = conn.execution_options(stream_results=True).execute(text(query), _bind(params))
+                result = conn.execution_options(stream_results=True).execute(text(query), to_sql_params(params))
                 for row in result.mappings():
                     yield dict(row)
         except ConnectorDependencyError:
@@ -155,7 +151,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         def run() -> WriteResult:
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    result = conn.execute(text(statement), _bind(params))
+                    result = conn.execute(text(statement), to_sql_params(params))
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -185,7 +181,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for params in params_iter:
-                        result = conn.execute(text(statement), _bind(params))
+                        result = conn.execute(text(statement), to_sql_params(params))
                         total += _affected_rows(result)
             except ConnectorDependencyError:
                 raise
@@ -206,7 +202,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            params = [_bind(record) for record in group]
+            params = [to_sql_params(record) for record in group]
             conn.execute(self._insert_statement(table, columns), params)
 
     def bulk_insert(
@@ -407,7 +403,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         # MySQL sends many rows in one statement, except for "ignore", which handles duplicates row by row.
         size = _UPSERT_ROWS if is_mysql and upsert_mode != "ignore" else 1
         statements = [
-            (_build_sql(cols), [_bind(row) for row in rows]) for cols, rows in group_by_columns(records_list)
+            (_build_sql(cols), [to_sql_params(row) for row in rows]) for cols, rows in group_by_columns(records_list)
         ]
 
         def run() -> BulkWriteResult:

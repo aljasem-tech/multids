@@ -35,6 +35,7 @@ from ..schema import (
     split_bulk_insert_args,
     split_table_name,
     to_mssql_param,
+    to_sql_param,
 )
 from ..sql_params import QMARK, bind_params
 from ..telemetry import Telemetry
@@ -63,6 +64,19 @@ class _Rows:
     async def __aiter__(self) -> AsyncIterator[Dict[str, Any]]:
         for row in await self._load():
             yield row
+
+
+def _enable_fast_executemany(cursor: Any) -> Callable[[Any], Any]:
+    """Send rows in blocks instead of one by one, and return the matching value converter.
+
+    aioodbc does not expose this pyodbc option, so it is set on the wrapped cursor.
+    In this mode, pyodbc keeps the fractions of time values and needs no text for them.
+    """
+    try:
+        cursor._impl.fast_executemany = True
+    except AttributeError:
+        return to_mssql_param
+    return to_sql_param
 
 
 class MSSQLConnector(AsyncConnectorContext, Connector):
@@ -321,14 +335,13 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                 try:
                     async with self._pool.acquire() as conn:
                         async with conn.cursor() as cur:
+                            to_param = _enable_fast_executemany(cur)
                             async for batch in timeout.batches(records, batch_size):
                                 for columns, rows in group(batch):
                                     placeholders = ",".join("?" for _ in columns)
                                     names = ",".join(map(self._quote_identifier, columns))
                                     sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
-                                    await cur.executemany(
-                                        sql, [tuple(to_mssql_param(value) for value in row) for row in rows]
-                                    )
+                                    await cur.executemany(sql, [tuple(map(to_param, row)) for row in rows])
                                 written += len(batch)
                 except ConnectorDependencyError:
                     raise

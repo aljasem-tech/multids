@@ -578,11 +578,17 @@ def random_document_id(document: Mapping[str, Any]) -> tuple[str, dict[str, Any]
     return uuid.uuid4().hex, dict(document)
 
 
+#: Types that every SQL driver accepts. Checking them first keeps large writes fast.
+_PLAIN_TYPES = frozenset({type(None), bool, int, float, str, bytes, Decimal, date, datetime})
+
+
 def to_sql_param(value: Any) -> Any:
     """Convert a value that SQL drivers do not accept; return every other value unchanged.
 
     Mappings and lists become JSON text, enums their value, and UUIDs text.
     """
+    if type(value) in _PLAIN_TYPES:
+        return value
     if isinstance(value, Enum):
         value = value.value
     if isinstance(value, (Mapping, list, tuple)):
@@ -590,6 +596,13 @@ def to_sql_param(value: Any) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
     return value
+
+
+def to_sql_params(record: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Apply :func:`to_sql_param` to every value of a record."""
+    if _PLAIN_TYPES.issuperset(map(type, record.values())):
+        return record
+    return {name: to_sql_param(value) for name, value in record.items()}
 
 
 def to_mssql_param(value: Any) -> Any:

@@ -17,6 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **SQL Server on Python 3.12 and 3.13.**
 - Rows of the async SQL Server `fetch_rows()` can be read with `async for` as well as `await`.
 - Documentation: a "When to use multids" page, complete transfer recipes, and a migration guide for the real releases. CI runs every Python example against real services.
+- A guide to writing and publishing your own connector.
 - Benchmarks for inserts and upserts on PostgreSQL, MySQL and SQL Server.
 
 ### Changed
@@ -30,6 +31,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `pyodbc` 5.0.1 and `aioodbc` 0.5 or newer are required for SQL Server.
 - OpenSearch `upsert()` needs a document id: from `conflict_columns`, `_id` or `id`. A record without one raises `ValueError`.
 - MySQL upserts send up to 1,000 rows per statement and are much faster.
+- Async SQL Server bulk inserts send rows in blocks, like the sync connector.
 - The Athena connector is labelled experimental, because it is not tested against AWS in CI.
 
 ### Fixed
