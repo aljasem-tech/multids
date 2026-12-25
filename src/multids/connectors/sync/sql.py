@@ -24,6 +24,7 @@ from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
 from ...telemetry import Telemetry
+from ..sql import engine_pool_options
 
 _BACKEND = "sql"
 
@@ -104,7 +105,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         pool = engine.pool
         return PoolStats(
             backend=_BACKEND,
-            active=pool.size() if hasattr(pool, "size") else 0,
+            active=pool.checkedout() if hasattr(pool, "checkedout") else 0,
             idle=pool.checkedin() if hasattr(pool, "checkedin") else 0,
             max_size=self._pool_config.max_size,
         )
@@ -115,7 +116,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             self._engine = create_engine(
                 self._url,
                 future=True,
-                pool_size=self._pool_config.max_size,
+                **engine_pool_options(self._url, self._pool_config),
             )
         return self._engine
 
@@ -134,16 +135,37 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
 
     def fetch_rows(self, query: str, **params: Any) -> Iterator[dict]:
         """Stream rows from a query as dictionaries."""
-        try:
-            with self._get_engine().connect() as conn:  # type: ignore
+
+        def start() -> tuple[Any, Any]:
+            conn = None
+            try:
+                conn = self._get_engine().connect()
                 # stream_results=True might be needed for server-side cursors depending on driver
-                result = conn.execution_options(stream_results=True).execute(text(query), to_sql_params(params))
-                for row in result.mappings():
-                    yield dict(row)
-        except ConnectorDependencyError:
-            raise
+                streaming = conn.execution_options(stream_results=True)
+                return conn, streaming.execute(text(query), to_sql_params(params))
+            except BaseException as exc:
+                # The next attempt takes another connection, because this one may be lost.
+                if conn is not None:
+                    conn.close()
+                if isinstance(exc, ConnectorDependencyError) or not isinstance(exc, Exception):
+                    raise
+                raise map_sqlalchemy_error(exc, operation="sql.fetch_rows") from exc
+
+        conn, result = run_operation_sync(
+            start,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="sql.fetch_rows",
+            telemetry=self.telemetry,
+            retry_if=_is_connection_error,
+        )
+        try:
+            for row in result.mappings():
+                yield dict(row)
         except Exception as exc:
             raise map_sqlalchemy_error(exc, operation="sql.fetch_rows") from exc
+        finally:
+            conn.close()
 
     def execute(self, statement: str, **params: Any) -> WriteResult:
         """Execute a statement (INSERT/UPDATE/DELETE) and report affected rows."""

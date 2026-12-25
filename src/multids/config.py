@@ -79,6 +79,7 @@ class S3ConnectorSettings(BaseModel):
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
     timeout: Optional[float] = 300.0
+    pool_max_size: Optional[int] = None
 
 
 class SyncS3ConnectorSettings(BaseModel):
@@ -93,6 +94,7 @@ class SyncS3ConnectorSettings(BaseModel):
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
+    pool_max_size: Optional[int] = None
 
 
 class OpenSearchConnectorSettings(BaseModel):
@@ -131,6 +133,8 @@ class SyncOpenSearchConnectorSettings(BaseModel):
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
+    pool_max_keepalive: int = 5
+    pool_keepalive_expiry: float = 30.0
 
     @model_validator(mode="after")
     def _build_basic_auth(self) -> "SyncOpenSearchConnectorSettings":
@@ -149,6 +153,9 @@ class PostgreSQLConnectorSettings(BaseModel):
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
     timeout: Optional[float] = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
 
 
 class SyncPostgreSQLConnectorSettings(BaseModel):
@@ -158,6 +165,10 @@ class SyncPostgreSQLConnectorSettings(BaseModel):
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
+    pool_max_lifetime: Optional[float] = None
 
 
 class LocalConnectorSettings(BaseModel):
@@ -236,6 +247,8 @@ class RedisConnectorSettings(BaseModel):
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
     timeout: Optional[float] = 30.0
+    pool_max_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
 
 
 class SyncRedisConnectorSettings(BaseModel):
@@ -246,6 +259,8 @@ class SyncRedisConnectorSettings(BaseModel):
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
     timeout: Optional[float] = 30.0
+    pool_max_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
 
 
 # ---------------------------------------------------------------------------
@@ -333,14 +348,12 @@ def _instantiate_connector(connector_type: str, settings: dict[str, Any]) -> Any
     # ``basic_auth_username``/``basic_auth_password`` config fields.
     settings.pop("basic_auth_username", None)
     settings.pop("basic_auth_password", None)
-    # OpenSearch connectors accept ``pool_config`` (a PoolConfig), not the
-    # individual ``pool_max_keepalive``/``pool_keepalive_expiry`` config fields.
-    pool_max_keepalive = settings.pop("pool_max_keepalive", None)
-    pool_keepalive_expiry = settings.pop("pool_keepalive_expiry", None)
-    if pool_max_keepalive is not None or pool_keepalive_expiry is not None:
+    # Connectors accept ``pool_config`` (a PoolConfig), not the individual ``pool_*`` fields.
+    pool = {name: settings.pop(name) for name in list(settings) if name.startswith("pool_")}
+    pool = {name: value for name, value in pool.items() if value is not None}
+    if pool:
         settings["pool_config"] = PoolConfig(
-            max_keepalive=pool_max_keepalive if pool_max_keepalive is not None else 5,
-            keepalive_expiry=pool_keepalive_expiry if pool_keepalive_expiry is not None else 30.0,
+            **{name if name == "pool_timeout" else name.removeprefix("pool_"): value for name, value in pool.items()}
         )
     return connector_cls(**settings)
 

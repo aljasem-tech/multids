@@ -70,6 +70,19 @@ def _is_mysql_duplicate(exc: Exception) -> bool:
     return bool(args) and args[0] == 1062
 
 
+def engine_pool_options(url: Any, config: PoolConfig) -> dict[str, Any]:
+    """Return the SQLAlchemy engine options for a pool configuration."""
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.pool import QueuePool
+
+    parsed = make_url(url)
+    options: dict[str, Any] = {"pool_recycle": -1 if config.max_lifetime is None else config.max_lifetime}
+    # An in-memory SQLite database lives in one connection, so its pool takes no limits.
+    if issubclass(parsed.get_dialect().get_pool_class(parsed), QueuePool):
+        options.update(pool_size=config.max_size, max_overflow=config.max_overflow, pool_timeout=config.pool_timeout)
+    return options
+
+
 class SQLConnectorBase(AsyncConnectorContext, Connector):
     """
     Base SQL connector using SQLAlchemy async engine.
@@ -122,7 +135,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         pool = engine.pool
         return PoolStats(
             backend=_BACKEND,
-            active=pool.size() if hasattr(pool, "size") else 0,
+            active=pool.checkedout() if hasattr(pool, "checkedout") else 0,
             idle=pool.checkedin() if hasattr(pool, "checkedin") else 0,
             max_size=self._pool_config.max_size,
         )
@@ -138,7 +151,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             self._engine = create_async_engine(
                 self._url,
                 future=True,
-                pool_size=self._pool_config.max_size,
+                **engine_pool_options(self._url, self._pool_config),
             )
         return self._engine
 
@@ -159,44 +172,34 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         """Stream rows from a query as dictionaries (uses SQLAlchemy streaming API)."""
         engine = self._get_engine()
 
-        async def connect() -> Any:
+        async def start() -> tuple[Any, Any]:
+            conn = None
             try:
-                return await engine.connect().__aenter__()
-            except ConnectorDependencyError:
-                raise
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise map_sqlalchemy_error(exc, operation="sql.fetch_rows.connect") from exc
+                conn = await engine.connect().__aenter__()
+                return conn, await conn.stream(text(query), to_sql_params(params))
+            except BaseException as exc:
+                # The next attempt takes another connection, because this one may be lost.
+                if conn is not None:
+                    await conn.close()
+                if isinstance(exc, ConnectorDependencyError) or not isinstance(exc, Exception):
+                    raise
+                raise map_sqlalchemy_error(exc, operation="sql.fetch_rows") from exc
 
-        conn = await run_operation(
-            connect,
+        conn, result = await run_operation(
+            start,
             config=self.retry_config,
             backend=_BACKEND,
-            operation_name="sql.fetch_rows.connect",
+            operation_name="sql.fetch_rows",
             telemetry=self.telemetry,
+            retry_if=_is_connection_error,
         )
         try:
-
-            async def stream() -> Any:
-                try:
-                    return await conn.stream(text(query), to_sql_params(params))
-                except ConnectorDependencyError:
-                    raise
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    raise map_sqlalchemy_error(exc, operation="sql.fetch_rows.stream") from exc
-
-            result = await run_operation(
-                stream,
-                config=self.retry_config,
-                backend=_BACKEND,
-                operation_name="sql.fetch_rows.stream",
-                telemetry=self.telemetry,
-            )
             async for row in result.mappings():
                 yield dict(row)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            raise map_sqlalchemy_error(exc, operation="sql.fetch_rows") from exc
         finally:
             await conn.close()
 

@@ -154,11 +154,21 @@ class PoolConfig:
     max_overflow: int = 10
     """Additional connections allowed beyond max_size (SQLAlchemy only)."""
     pool_timeout: float = 30.0
-    """Seconds to wait for a connection from the pool before raising."""
+    """Seconds to wait for a free connection before raising."""
     max_keepalive: int = 5
     """Maximum keepalive connections (httpx only)."""
     keepalive_expiry: float = 30.0
     """Seconds before a keepalive connection is closed (httpx only)."""
+    max_lifetime: float | None = None
+    """Replace connections that are older than this many seconds. Use it when a server or firewall closes
+    connections after some time. Not supported by the async PostgreSQL connector, whose driver closes
+    connections after five idle minutes."""
+
+    def __post_init__(self) -> None:
+        if self.max_size <= 0:
+            raise ValueError("max_size must be greater than zero")
+        if not 0 <= self.min_size <= self.max_size:
+            raise ValueError("min_size must be between zero and max_size")
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,8 @@ from typing import (
 from ..contracts import (
     BulkWriteResult,
     Capabilities,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     WriteResult,
@@ -104,6 +106,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         max_backoff: float = 30.0,
         timeout: float | None = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
         self._user = user
@@ -113,6 +116,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         self._database = database
         self._loop = loop
         self._pool: Any = None
+        self._pool_config = pool_config or PoolConfig()
         self._pool_lock = asyncio.Lock()
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
@@ -136,7 +140,8 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             upsert=True,
         )
 
-    async def connect_pool(self, minsize: int = 1, maxsize: int = 10) -> None:
+    async def connect_pool(self, minsize: Optional[int] = None, maxsize: Optional[int] = None) -> None:
+        """Open the pool. This is optional: every operation does it. The sizes replace those of ``pool_config``."""
         if self._aioodbc is None:
             raise ConnectorDependencyError("aioodbc is required; install multids[sqlserver]")
 
@@ -157,7 +162,13 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             conn_str = ";".join(parts)
 
         async def run() -> Any:
-            return await self._aioodbc.create_pool(dsn=conn_str, minsize=minsize, maxsize=maxsize, loop=self._loop)
+            return await self._aioodbc.create_pool(
+                dsn=conn_str,
+                minsize=self._pool_config.min_size if minsize is None else minsize,
+                maxsize=self._pool_config.max_size if maxsize is None else maxsize,
+                pool_recycle=-1 if self._pool_config.max_lifetime is None else self._pool_config.max_lifetime,
+                loop=self._loop,
+            )
 
         pool = await run_operation(
             run,
@@ -167,6 +178,15 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             telemetry=self.telemetry,
         )
         self._pool = pool
+
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics."""
+        pool = self._pool
+        size, idle, maximum = (
+            (0, 0, self._pool_config.max_size) if pool is None else (pool.size, pool.freesize, pool.maxsize)
+        )
+        return PoolStats(backend=_BACKEND, active=size - idle, idle=idle, max_size=maximum)
 
     async def _ensure_pool(self) -> None:
         """Create the pool once, also when several operations start together."""

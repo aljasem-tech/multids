@@ -6,13 +6,18 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from multids.connectors.postgres import PostgreSQLConnector, _affected_rows
+from multids.connectors.sync._pool import SyncPool
 from multids.connectors.sync.postgres import SyncPostgreSQLConnector
-from multids.contracts import BulkWriteResult, WriteResult
+from multids.contracts import BulkWriteResult, PoolConfig, WriteResult
 from multids.errors import ConnectorDependencyError
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def pool_of(connection):
+    return SyncPool(lambda: connection, PoolConfig(max_size=1))
 
 
 class FakeAsyncpgConn:
@@ -295,7 +300,7 @@ class TestSyncPostgreSQLConnector:
     def test_fetch_rows(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         rows = list(pg.fetch_rows("SELECT * FROM users", (0,)))
         assert len(rows) == 2
@@ -304,7 +309,7 @@ class TestSyncPostgreSQLConnector:
     def test_execute(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         result = pg.execute("INSERT INTO users (name) VALUES (%s)", ("alice",))
         assert isinstance(result, WriteResult)
@@ -314,7 +319,7 @@ class TestSyncPostgreSQLConnector:
     def test_execute_rollback_on_error(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         with patch.object(conn._cursor, "execute", side_effect=RuntimeError("boom")):
             with pytest.raises(Exception):
@@ -325,7 +330,7 @@ class TestSyncPostgreSQLConnector:
     def test_copy_records_to_table(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         rows = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
         result = pg.copy_records_to_table("users", rows)
@@ -336,7 +341,7 @@ class TestSyncPostgreSQLConnector:
     def test_copy_records_to_table_empty(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         result = pg.copy_records_to_table("users", [])
         assert result.items_written == 0
@@ -344,7 +349,7 @@ class TestSyncPostgreSQLConnector:
     def test_bulk_insert_uses_copy(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         rows = [{"id": 1, "name": "a"}]
         result = pg.bulk_insert("users", rows)
@@ -353,7 +358,7 @@ class TestSyncPostgreSQLConnector:
     def test_write_records(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         result = pg.write_records("users", [{"id": 1, "name": "a"}])
         assert result.items_written == 1
@@ -366,18 +371,19 @@ class TestSyncPostgreSQLConnector:
     def test_ping(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
         assert pg.ping() is True
 
     def test_ping_failure(self):
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        with patch.object(pg, "_get_conn", side_effect=Exception("no connection")):
+        with patch.object(pg._pool, "acquire", side_effect=Exception("no connection")):
             assert pg.ping() is False
 
     def test_close(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
+        pg.ping()
         pg.close()
         assert conn.closed is True
 
@@ -394,7 +400,7 @@ class TestSyncPostgreSQLConnector:
     def test_copy_records_handles_null(self):
         conn = FakePsycopg2Conn()
         pg = SyncPostgreSQLConnector("postgresql://localhost/test")
-        pg._conn = conn
+        pg._pool = pool_of(conn)
 
         rows = [{"id": 1, "name": None}]
         result = pg.copy_records_to_table("users", rows)
@@ -434,7 +440,7 @@ def test_sync_copy_groups_records_by_their_fields_in_one_transaction():
     cursor = conn.cursor.return_value.__enter__.return_value
     cursor.copy_expert.side_effect = lambda sql, buffer: copied.append((sql.split(" FROM ")[0], buffer.read()))
     pg = SyncPostgreSQLConnector("postgresql://localhost/db")
-    pg._conn = conn
+    pg._pool = pool_of(conn)
 
     result = pg.write_records("users", MIXED)
 

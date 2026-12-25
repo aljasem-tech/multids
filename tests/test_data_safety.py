@@ -14,8 +14,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from multids.connectors.sync._pool import SyncPool
 from multids.connectors.sync.postgres import SyncPostgreSQLConnector, _copy_buffer
-from multids.contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField
+from multids.contracts import BulkWriteResult, Capabilities, PoolConfig, SchemaDescription, SchemaField
 from multids.error_mapping import map_sqlalchemy_error
 from multids.errors import ConnectorConnectionError, ConnectorDataError
 from multids.reliability import BatchReader, BatchTimeout
@@ -146,8 +147,9 @@ def test_copy_text_format(value: Any, is_json: bool, expected: str):
 def test_sync_postgres_reads_the_table_only_when_a_list_needs_it():
     """An insert-only database role cannot SELECT."""
     connector = SyncPostgreSQLConnector("postgresql://localhost/db")
-    connector._conn = MagicMock(closed=0)
-    cursor = connector._conn.cursor.return_value.__enter__.return_value
+    connection = MagicMock(closed=0)
+    connector._pool = SyncPool(lambda: connection, PoolConfig())
+    cursor = connection.cursor.return_value.__enter__.return_value
     cursor.description = [("v", 3802)]
 
     connector.write_records("t", [{"v": {"a": 1}}])

@@ -7,11 +7,12 @@ import pytest
 from multids.connectors.opensearch import OpenSearchConnector
 from multids.connectors.postgres import PostgreSQLConnector
 from multids.connectors.sql import SQLConnectorBase
+from multids.connectors.sync._pool import SyncPool
 from multids.connectors.sync.mssql import SyncMSSQLConnector
 from multids.connectors.sync.opensearch import SyncOpenSearchConnector
 from multids.connectors.sync.postgres import SyncPostgreSQLConnector
 from multids.connectors.sync.sql import SyncSQLConnectorBase
-from multids.contracts import BulkWriteResult, ConflictResolution, UpsertMode
+from multids.contracts import BulkWriteResult, ConflictResolution, PoolConfig, UpsertMode
 from multids.errors import ConnectorError
 from multids.schema import group_by_columns
 
@@ -293,11 +294,12 @@ class _FakeSyncPgConn:
 
 def test_sync_postgres_upsert():
     conn = SyncPostgreSQLConnector("postgresql://localhost:5432/db")
-    conn._conn = _FakeSyncPgConn()
+    fake = _FakeSyncPgConn()
+    conn._pool = SyncPool(lambda: fake, PoolConfig())
     records = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
     result = conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
     assert result.items_written == 2
-    stmt = conn._conn.cursor().executed[0][0]
+    stmt = fake.cursor().executed[0][0]
     assert "ON CONFLICT" in stmt
     assert "DO UPDATE SET" in stmt
 
@@ -417,8 +419,9 @@ def mssql(monkeypatch):
 
     def build(existing=0, error=None):
         connector = SyncMSSQLConnector(dsn="fake")
-        connector._conn = _FakeMssqlConn(_FakeMssqlCursor(existing, error))
-        return connector, connector._conn
+        conn = _FakeMssqlConn(_FakeMssqlCursor(existing, error))
+        connector._pool = SyncPool(lambda: conn, PoolConfig())
+        return connector, conn
 
     return build
 

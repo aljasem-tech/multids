@@ -117,6 +117,7 @@ async def test_resume_from_checkpoint(tmp_path):
         for p in data.get("parts", [])
     ]
     completing = CompletingClient(existing_parts)
+    await conn.close()
     conn._session = type("S", (), {"client": lambda self, *a, **k: Ctx(completing)})()
 
     # Resume should complete without raising

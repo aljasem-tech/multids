@@ -54,7 +54,8 @@ def test_sql_connector(mock_create):
     mock_engine = MagicMock()
     mock_create.return_value = mock_engine
     mock_conn = MagicMock()
-    mock_engine.connect.return_value.__enter__.return_value = mock_conn
+    mock_engine.connect.return_value = mock_conn
+    mock_conn.__enter__.return_value = mock_conn
     mock_engine.begin.return_value.__enter__.return_value = mock_conn
 
     c = SyncSQLConnectorBase("sqlite:///:memory:")

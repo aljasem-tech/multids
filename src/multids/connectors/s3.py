@@ -5,6 +5,7 @@ import inspect
 import json
 import os
 import tempfile
+from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
@@ -16,6 +17,7 @@ from ..contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    PoolConfig,
     SchemaDescription,
     WriteResult,
     check_conflict_resolution,
@@ -76,6 +78,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         max_backoff: float = 30.0,
         timeout: float | None = 300.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         if aws_region and region_name and aws_region != region_name:
             raise ValueError("aws_region and region_name must match when both are provided")
@@ -83,6 +86,8 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         self._endpoint_url = endpoint_url
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
+        self._pool_config = pool_config
+        self._clients: Dict[asyncio.AbstractEventLoop, asyncio.Future] = {}
         # Lazy-import aioboto3 to avoid import-time dependency issues during tests.
         try:
             import aioboto3 as _aioboto3
@@ -116,12 +121,44 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         if self._session is None:
             raise ConnectorDependencyError("aioboto3 is required; install it with `pip install multids[s3]`")
 
-    def _client_cm(self):
-        """Return an async context manager for a configured S3 client."""
+    @asynccontextmanager
+    async def _client_cm(self) -> AsyncIterator[Any]:
+        """Lend the S3 client, which is created on first use and kept until :meth:`close`.
+
+        Its connections stay open between operations. A client belongs to one event loop, so there is one for each.
+        """
+        loop = asyncio.get_running_loop()
+        entry = self._clients.get(loop)
+        if entry is None:
+            for old in [old for old in self._clients if old.is_closed()]:
+                del self._clients[old]
+            entry = self._clients[loop] = asyncio.ensure_future(self._open_client())
+        try:
+            # A cancelled caller must not cancel the client that others wait for.
+            client = (await asyncio.shield(entry))[0]
+        except BaseException:
+            if entry.done() and (entry.cancelled() or entry.exception()) and self._clients.get(loop) is entry:
+                del self._clients[loop]
+            raise
+        yield client
+
+    async def _open_client(self) -> tuple[Any, Any]:
         kwargs: Dict[str, Any] = {"region_name": self._region}
         if self._endpoint_url:
             kwargs["endpoint_url"] = self._endpoint_url
-        return self._session.client("s3", **kwargs)
+        if self._pool_config is not None:
+            from botocore.config import Config
+
+            kwargs["config"] = Config(max_pool_connections=self._pool_config.max_size)
+        manager = self._session.client("s3", **kwargs)
+        return await manager.__aenter__(), manager
+
+    async def close(self) -> None:
+        """Close the connections. The connector opens new ones when it is used again."""
+        entry = self._clients.pop(asyncio.get_running_loop(), None)
+        if entry is not None:
+            _, manager = await entry
+            await manager.__aexit__(None, None, None)
 
     async def list_objects(
         self, bucket: str, prefix: str = "", page_size: Optional[int] = None
@@ -882,9 +919,6 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Object storage has no fixed schema; return an empty schema description."""
         return SchemaDescription(target=target, backend="s3", fields=())
-
-    async def close(self) -> None:
-        return
 
     async def ping(self) -> bool:
         """Check AWS connectivity by listing buckets."""

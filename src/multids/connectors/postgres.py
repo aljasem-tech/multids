@@ -6,6 +6,8 @@ from typing import Any, AsyncIterator, Iterable, Mapping
 from ..contracts import (
     BulkWriteResult,
     Capabilities,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     WriteResult,
@@ -106,9 +108,13 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         max_backoff: float = 30.0,
         timeout: float | None = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
         self._pool: Any = None
+        self._pool_config = pool_config or PoolConfig()
+        # Waiting for a free connection is part of the operation, which has its own timeout.
+        self._acquire_options = {"timeout": pool_config.pool_timeout} if pool_config else {}
         self._pool_lock = asyncio.Lock()
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
@@ -131,8 +137,19 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
                 raise ConnectorDependencyError("asyncpg is required; install it with `pip install multids[postgres]`")
             async with self._pool_lock:
                 if self._pool is None:
-                    self._pool = await asyncpg.create_pool(self._dsn, init=_init_connection)
+                    self._pool = await asyncpg.create_pool(
+                        self._dsn,
+                        init=_init_connection,
+                        min_size=self._pool_config.min_size,
+                        max_size=self._pool_config.max_size,
+                    )
         return self._pool
+
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics."""
+        size, idle = (0, 0) if self._pool is None else (self._pool.get_size(), self._pool.get_idle_size())
+        return PoolStats(backend=_BACKEND, active=size - idle, idle=idle, max_size=self._pool_config.max_size)
 
     @staticmethod
     def _quote_identifier(name: str) -> str:
@@ -154,7 +171,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         async def run() -> list:
             try:
                 pool = await self._get_pool()
-                async with pool.acquire() as conn:
+                async with pool.acquire(**self._acquire_options) as conn:
                     return await conn.fetch(query, *values)
             except ConnectorDependencyError:
                 raise
@@ -185,7 +202,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         async def acquire() -> tuple[Any, Any]:
             try:
                 pool = await self._get_pool()
-                return pool, await pool.acquire()
+                return pool, await pool.acquire(**self._acquire_options)
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:
@@ -222,7 +239,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         async def run() -> WriteResult:
             try:
                 pool = await self._get_pool()
-                async with pool.acquire() as conn:
+                async with pool.acquire(**self._acquire_options) as conn:
                     async with conn.transaction():
                         result = await conn.execute(statement, *values)
                     return WriteResult(items_written=_affected_rows(result))
@@ -297,7 +314,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
                 try:
                     pool = await self._get_pool()
-                    async with pool.acquire() as conn, conn.transaction():
+                    async with pool.acquire(**self._acquire_options) as conn, conn.transaction():
                         async for batch in timeout.batches(records, batch_size):
                             for cols, group in [(columns, batch)] if columns else group_by_columns(batch):
                                 tuples = [tuple(record.get(col) for col in cols) for record in group]
@@ -349,7 +366,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         """Check connection by running a simple query."""
         try:
             pool = await self._get_pool()
-            async with pool.acquire() as conn:
+            async with pool.acquire(**self._acquire_options) as conn:
                 await conn.fetchval("SELECT 1")
             return True
         except Exception:
@@ -451,7 +468,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             written = 0
             try:
                 pool = await self._get_pool()
-                async with pool.acquire() as conn, conn.transaction():
+                async with pool.acquire(**self._acquire_options) as conn, conn.transaction():
                     for cols, rows in groups:
                         stmt = await conn.prepare(_build_insert(cols))
                         for row in rows:

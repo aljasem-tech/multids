@@ -13,6 +13,7 @@ from ...contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    PoolConfig,
     RedisMessage,
     SchemaDescription,
     WriteResult,
@@ -109,10 +110,12 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
         max_backoff: float = 30.0,
         timeout: float | None = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._url = url
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
+        self._pool_config = pool_config
         self._client: Any = None
 
     @property
@@ -122,16 +125,28 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
     def _get_client(self) -> Any:
         if self._client is None:
             try:
-                from redis import Redis
+                from redis import BlockingConnectionPool, Redis
                 from redis.backoff import NoBackoff
                 from redis.retry import Retry
             except ImportError as exc:
                 raise ConnectorDependencyError(_INSTALL_HINT) from exc
             timeout = self.retry_config.timeout
             # This library retries, so that a message is never published twice.
-            self._client = Redis.from_url(
-                self._url, socket_timeout=timeout, socket_connect_timeout=timeout, retry=Retry(NoBackoff(), 0)
-            )
+            options: dict[str, Any] = {
+                "socket_timeout": timeout,
+                "socket_connect_timeout": timeout,
+                "retry": Retry(NoBackoff(), 0),
+            }
+            if self._pool_config is None:
+                self._client = Redis.from_url(self._url, **options)
+            else:
+                pool = BlockingConnectionPool.from_url(
+                    self._url,
+                    max_connections=self._pool_config.max_size,
+                    timeout=self._pool_config.pool_timeout,
+                    **options,
+                )
+                self._client = Redis.from_pool(pool)
         return self._client
 
     def _call(self, name: str, operation: Callable[[], T], *, retry: bool = True) -> T:

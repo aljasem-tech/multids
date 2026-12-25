@@ -3,6 +3,8 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from ...contracts import (
     BulkWriteResult,
     Capabilities,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     WriteResult,
@@ -23,6 +25,7 @@ from ...schema import (
 )
 from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
+from ._pool import SyncPool
 
 try:
     import pyodbc
@@ -62,6 +65,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
         self._user = user
@@ -69,7 +73,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         self._host = host
         self._port = port
         self._database = database
-        self._conn = None
+        self._pool = SyncPool(self._connect, pool_config or PoolConfig())
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
 
@@ -89,10 +93,12 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             upsert=True,
         )
 
-    def connect(self) -> None:  # noqa: C901
-        if self._conn is not None:
-            return
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics."""
+        return self._pool.stats(_BACKEND)
 
+    def _connect(self) -> Any:
         conn_str = self._dsn
         if conn_str is None:
             parts = []
@@ -110,17 +116,15 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             # Usually pyodbc needs a Driver spec too unless DSN is configured.
             # Assume user knows what they are doing or DSN is provided.
             conn_str = ";".join(parts)
+        try:
+            return pyodbc.connect(conn_str)
+        except Exception as exc:
+            raise map_pyodbc_error(exc, operation="mssql.connect") from exc
 
-        def run() -> Any:
-            try:
-                return pyodbc.connect(conn_str)
-            except ConnectorDependencyError:
-                raise
-            except Exception as exc:
-                raise map_pyodbc_error(exc, operation="mssql.connect") from exc
-
-        self._conn = run_operation_sync(
-            run,
+    def connect(self) -> None:
+        """Make sure that a connection can be opened. This is optional: every operation connects by itself."""
+        run_operation_sync(
+            lambda: self._pool.release(self._pool.acquire()),
             config=self.retry_config,
             backend=_BACKEND,
             operation_name="mssql.connect",
@@ -129,25 +133,16 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         )
 
     def close(self) -> None:
-        if self._conn:
-            self._conn.close()
-            self._conn = None
-
-    def _rollback(self) -> None:
-        """End a failed transaction, so the connection can be used again."""
-        if self._conn is not None:
-            try:
-                self._conn.rollback()
-            except Exception:  # The connection is lost, which also ends the transaction.
-                self._conn = None
+        """Close all connections. The connector opens new ones when it is used again."""
+        self._pool.close()
 
     def ping(self) -> bool:
         try:
-            if self._conn is None:
-                self.connect()
-            cursor = self._conn.cursor()
-            cursor.execute("SELECT 1")
-            cursor.fetchone()
+            with self._pool.connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+                conn.commit()
             return True
         except Exception:
             return False
@@ -155,23 +150,19 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
     def execute(self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any) -> WriteResult:
         """Execute a statement and report affected rows."""
         bound = _bind(sql, params, named)
-        if self._conn is None:
-            self.connect()
 
         def run() -> WriteResult:
-            if self._conn is None:  # Lost during an earlier attempt.
-                self.connect()
             try:
-                cursor = self._conn.cursor()
-                cursor.execute(*bound)
-                rowcount = cursor.rowcount
-                self._conn.commit()
-                known = isinstance(rowcount, int) and rowcount >= 0
-                return WriteResult(items_written=rowcount if known else 1)
+                with self._pool.connection() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(*bound)
+                    rowcount = cursor.rowcount
+                    conn.commit()
+                    known = isinstance(rowcount, int) and rowcount >= 0
+                    return WriteResult(items_written=rowcount if known else 1)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_pyodbc_error(exc, operation="mssql.execute") from exc
 
         return run_operation_sync(
@@ -198,21 +189,20 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
     ) -> Iterator[Dict[str, Any]]:
         """Stream rows as dictionaries."""
         bound = _bind(sql, params, named)
-        if self._conn is None:
-            self.connect()
+        self.connect()
         try:
-            cursor = self._conn.cursor()
-            cursor.execute(*bound)
+            with self._pool.connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(*bound)
 
-            cols = [c[0] for c in cursor.description]
-            for row in cursor:
-                yield {k: v for k, v in zip(cols, row)}
-            # Rows can also come from a write, for example INSERT ... OUTPUT.
-            self._conn.commit()
+                cols = [c[0] for c in cursor.description]
+                for row in cursor:
+                    yield {k: v for k, v in zip(cols, row)}
+                # Rows can also come from a write, for example INSERT ... OUTPUT.
+                conn.commit()
         except ConnectorDependencyError:
             raise
         except Exception as exc:
-            self._rollback()
             raise map_pyodbc_error(exc, operation="mssql.fetch_iter") from exc
 
     stream_records = fetch_iter
@@ -258,36 +248,35 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         """
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than zero")
-        if self._conn is None:
-            self.connect()
+        self.connect()
         reader = BatchReader()
 
         def run() -> int:
             written = 0
             try:
-                cursor = self._conn.cursor()
+                with self._pool.connection() as conn:
+                    cursor = conn.cursor()
 
-                # pyodbc's executemany is reasonably fast if fast_executemany is enabled
-                # which depends on the driver, but typically used.
-                try:
-                    cursor.fast_executemany = True
-                except Exception:
-                    pass
+                    # pyodbc's executemany is reasonably fast if fast_executemany is enabled
+                    # which depends on the driver, but typically used.
+                    try:
+                        cursor.fast_executemany = True
+                    except Exception:
+                        pass
 
-                for batch in reader.batches(records, batch_size):
-                    for columns, rows in group(batch):
-                        placeholders = ",".join("?" for _ in columns)
-                        names = ",".join(map(self._quote_identifier, columns))
-                        sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
-                        # fast_executemany keeps the fractions of time values, so to_sql_param is enough.
-                        cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
-                    written += len(batch)
-                self._conn.commit()
-                return written
+                    for batch in reader.batches(records, batch_size):
+                        for columns, rows in group(batch):
+                            placeholders = ",".join("?" for _ in columns)
+                            names = ",".join(map(self._quote_identifier, columns))
+                            sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
+                            # fast_executemany keeps the fractions of time values, so to_sql_param is enough.
+                            cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
+                        written += len(batch)
+                    conn.commit()
+                    return written
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 if exc is reader.source_error:
                     raise
                 raise map_pyodbc_error(exc, operation="mssql.bulk_insert") from exc
@@ -373,64 +362,62 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
         def run() -> None:  # noqa: C901
             nonlocal written
-            if self._conn is None:
-                self.connect()
             try:
-                cursor = self._conn.cursor()
-                try:
-                    cursor.fast_executemany = True
-                except Exception:
-                    pass
-                for cols, rows in groups:
-                    key_cols = conflict_columns or cols
-                    non_key_cols = [c for c in cols if c not in key_cols]
-                    pk_eq = " AND ".join(f"{self._quote_identifier(c)} = ?" for c in key_cols)
-                    if conflict_resolution == "skip":
-                        # Only fill columns that are NULL in the existing row.
-                        set_clause = ", ".join(
-                            f"{c} = ISNULL({c}, ?)" for c in map(self._quote_identifier, non_key_cols)
-                        )
-                    else:
-                        set_clause = ", ".join(f"{self._quote_identifier(c)} = ?" for c in non_key_cols)
-                    # With only key columns there is nothing to update on conflict.
-                    insert_only = upsert_mode == "ignore" or not non_key_cols
-                    insert_cols = ", ".join(map(self._quote_identifier, cols))
-                    insert_placeholders = ", ".join("?" for _ in cols)
-
-                    for record in rows:
-                        record = {column: to_mssql_param(value) for column, value in record.items()}
-                        values = [record[c] for c in cols]
-                        if insert_only:
-                            cursor.execute(
-                                f"SELECT 1 FROM {target} WHERE {pk_eq}",
-                                [record[c] for c in key_cols],
+                with self._pool.connection() as conn:
+                    cursor = conn.cursor()
+                    try:
+                        cursor.fast_executemany = True
+                    except Exception:
+                        pass
+                    for cols, rows in groups:
+                        key_cols = conflict_columns or cols
+                        non_key_cols = [c for c in cols if c not in key_cols]
+                        pk_eq = " AND ".join(f"{self._quote_identifier(c)} = ?" for c in key_cols)
+                        if conflict_resolution == "skip":
+                            # Only fill columns that are NULL in the existing row.
+                            set_clause = ", ".join(
+                                f"{c} = ISNULL({c}, ?)" for c in map(self._quote_identifier, non_key_cols)
                             )
-                            if cursor.fetchone():
-                                continue
-                            cursor.execute(
-                                f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
-                                values,
-                            )
-                            written += cursor.rowcount or 0
                         else:
-                            update_values = [record[c] for c in non_key_cols] + [record[c] for c in key_cols]
-                            cursor.execute(
-                                f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
-                                update_values,
-                            )
-                            if cursor.rowcount and cursor.rowcount > 0:
-                                written += cursor.rowcount
-                            else:
+                            set_clause = ", ".join(f"{self._quote_identifier(c)} = ?" for c in non_key_cols)
+                        # With only key columns there is nothing to update on conflict.
+                        insert_only = upsert_mode == "ignore" or not non_key_cols
+                        insert_cols = ", ".join(map(self._quote_identifier, cols))
+                        insert_placeholders = ", ".join("?" for _ in cols)
+
+                        for record in rows:
+                            record = {column: to_mssql_param(value) for column, value in record.items()}
+                            values = [record[c] for c in cols]
+                            if insert_only:
+                                cursor.execute(
+                                    f"SELECT 1 FROM {target} WHERE {pk_eq}",
+                                    [record[c] for c in key_cols],
+                                )
+                                if cursor.fetchone():
+                                    continue
                                 cursor.execute(
                                     f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
                                     values,
                                 )
                                 written += cursor.rowcount or 0
-                self._conn.commit()
+                            else:
+                                update_values = [record[c] for c in non_key_cols] + [record[c] for c in key_cols]
+                                cursor.execute(
+                                    f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
+                                    update_values,
+                                )
+                                if cursor.rowcount and cursor.rowcount > 0:
+                                    written += cursor.rowcount
+                                else:
+                                    cursor.execute(
+                                        f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
+                                        values,
+                                    )
+                                    written += cursor.rowcount or 0
+                    conn.commit()
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_pyodbc_error(exc, operation="mssql.upsert") from exc
 
         run_operation_sync(

@@ -14,6 +14,7 @@ from ...contracts import (
     ObjectInfo,
     ObjectPage,
     ObjectRef,
+    PoolConfig,
     SchemaDescription,
     WriteResult,
     check_conflict_resolution,
@@ -85,6 +86,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         if boto3 is None:
             raise ImportError("boto3 is required for SyncS3Connector. Install with `pip install multids[sync]`")
@@ -101,6 +103,10 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         client_kwargs: dict[str, Any] = {}
         if endpoint_url:
             client_kwargs["endpoint_url"] = endpoint_url
+        if pool_config is not None:
+            from botocore.config import Config
+
+            client_kwargs["config"] = Config(max_pool_connections=pool_config.max_size)
         self._client = self._session.client("s3", **client_kwargs)
 
     @property

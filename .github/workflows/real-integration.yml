@@ -116,7 +116,7 @@ jobs:
           asyncio.run(main())
           PY
       - name: Run MySQL integration tests
-        run: pytest tests/integration/test_mysql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py -m real_integration -vv
+        run: pytest tests/integration/test_mysql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -vv
 
   mssql:
     name: SQL Server (${{ matrix.python-version }})
@@ -160,7 +160,7 @@ jobs:
           pip install -e .[sqlserver]
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Run SQL Server integration tests
-        run: pytest tests/integration/test_mssql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py -m real_integration -q
+        run: pytest tests/integration/test_mssql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -q
 
   opensearch:
     name: OpenSearch (${{ matrix.python-version }})
@@ -201,6 +201,7 @@ jobs:
           pytest tests/integration/test_opensearch_integration.py \
                  tests/integration/test_opensearch_connector_integration.py \
                  tests/integration/test_opensearch_integration_detailed.py \
+                 tests/integration/test_incremental_integration.py \
                  -m "integration or real_integration" -q
 
   cloud-and-cache:
@@ -319,7 +320,7 @@ jobs:
         env:
           MULTIDS_POSTGRES_URL: postgresql://multids:multids@localhost:5432/multids_test
         run: |
-          pytest tests/integration/test_postgres_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py -m real_integration -q
+          pytest tests/integration/test_postgres_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -q
 
   cross-database:
     name: Transfers between databases
@@ -363,7 +364,7 @@ jobs:
           pip install -e .[postgres,mysql,sqlserver] pymysql
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Run transfer integration tests
-        run: pytest tests/integration/test_transfer_integration.py -m real_integration -q
+        run: pytest tests/integration/test_transfer_integration.py tests/integration/test_incremental_integration.py -m real_integration -q
 
   documentation:
     name: Documentation examples

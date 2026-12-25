@@ -7,6 +7,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Incremental sync:** `sync_changes()` copies only the records that are new or changed since the last run.
+- **Connection pools:** every connector for SQL databases, S3 and Redis accepts `pool_config`, and the SQL connectors report `pool_stats`. `PoolConfig` has the new setting `max_lifetime`, and configuration files accept `pool_max_size` and related settings.
+
+### Changed
+
+- `SyncPostgreSQLConnector` and `SyncMSSQLConnector` use a pool of up to 10 connections instead of one connection, so threads can share a connector. One thread still uses one connection, except while it reads a stream.
+- `S3Connector` keeps its client and connections open between operations until `close()`. Before, it created a client for each operation.
+- `PoolConfig` rejects a `max_size` below 1 and a `min_size` above `max_size`.
+
+### Fixed
+
+- SQLAlchemy-based connectors ignored `max_overflow` and `pool_timeout`, and `pool_stats.active` showed the size of the pool instead of the connections in use.
+- `fetch_rows()` of the MySQL connectors opens another connection when the server closed the first one. Before, the async connector tried again on the closed connection, and the sync connector did not try again.
+- Errors while reading rows from the async MySQL connector are raised as `ConnectorError` types.
+
 ## [1.6.0] - 2026-12-25
 
 ### Added

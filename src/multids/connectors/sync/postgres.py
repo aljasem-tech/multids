@@ -10,6 +10,8 @@ from typing import Any, Iterable, Iterator, Mapping
 from ...contracts import (
     BulkWriteResult,
     Capabilities,
+    PoolConfig,
+    PoolStats,
     SchemaDescription,
     SchemaField,
     WriteResult,
@@ -22,6 +24,7 @@ from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import dump_json, group_by_columns, map_sql_type, split_table_name
 from ...sql_params import FORMAT, bind_params
 from ...telemetry import Telemetry
+from ._pool import SyncPool
 
 try:
     import psycopg2
@@ -96,6 +99,18 @@ def _query_param(value: Any, is_json: bool) -> Any:
     return list(value) if isinstance(value, tuple) else value
 
 
+def _end(conn: Any, cursor: Any = None) -> bool:
+    """Close the cursor and end the transaction. Return True when the connection is lost."""
+    try:
+        conn.rollback()
+        if cursor is not None:
+            cursor.close()
+            conn.commit()
+        return False
+    except Exception:
+        return True
+
+
 def _bind(query: str, params: Any, named: Mapping[str, Any]) -> tuple[str, Any]:
     query, values = bind_params(query, params, named, FORMAT)
     if isinstance(values, MappingABC):
@@ -152,11 +167,12 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
+        pool_config: PoolConfig | None = None,
     ):
         if psycopg2 is None:
             raise ConnectorDependencyError("psycopg2 is required; install it with `pip install multids[postgres]`")
         self._dsn = dsn
-        self._conn: Any = None
+        self._pool = SyncPool(self._connect, pool_config or PoolConfig(), is_open=lambda conn: not conn.closed)
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
 
@@ -171,23 +187,20 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             upsert=True,
         )
 
-    def _get_conn(self) -> Any:
-        """Return the psycopg2 connection, creating it on first use."""
-        if self._conn is None or self._conn.closed:
-            self._conn = psycopg2.connect(self._dsn)
-            self._conn.autocommit = False
-        return self._conn
+    def _connect(self) -> Any:
+        connection = psycopg2.connect(self._dsn)
+        connection.autocommit = False
+        return connection
+
+    @property
+    def pool_stats(self) -> PoolStats:
+        """Current connection pool statistics."""
+        return self._pool.stats(_BACKEND)
 
     @staticmethod
     def _quote_identifier(name: str) -> str:
         """Quote a PostgreSQL identifier with double quotes."""
         return '"' + name.replace('"', '""') + '"'
-
-    def _rollback(self) -> None:
-        """End a failed transaction, so the connection can be used again."""
-        conn = self._conn
-        if conn is not None and not conn.closed:
-            conn.rollback()
 
     def _json_columns(self, cur: Any, table: str, columns: list[str]) -> set[str]:
         """Return which of ``columns`` have a JSON type."""
@@ -207,19 +220,18 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
         def run() -> list[dict]:
             try:
-                conn = self._get_conn()
-                with conn.cursor() as cur:
-                    cur.execute(query, params)
-                    rows = []
-                    if cur.description is not None:
-                        cols = [d[0] for d in cur.description]
-                        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
-                conn.commit()
-                return rows
+                with self._pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(query, params)
+                        rows = []
+                        if cur.description is not None:
+                            cols = [d[0] for d in cur.description]
+                            rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+                    conn.commit()
+                    return rows
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.fetch_rows") from exc
 
         rows = run_operation_sync(
@@ -242,16 +254,19 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
         def open_cursor() -> Any:
             try:
-                conn = self._get_conn()
-                # WITH HOLD keeps the cursor open after the transaction ends.
-                cur = conn.cursor(name=f"multids_{uuid.uuid4().hex}", withhold=True)
-                cur.execute(query, params)
-                conn.commit()
-                return cur
+                conn = self._pool.acquire()
+                try:
+                    # WITH HOLD keeps the cursor open after the transaction ends.
+                    cur = conn.cursor(name=f"multids_{uuid.uuid4().hex}", withhold=True)
+                    cur.execute(query, params)
+                    conn.commit()
+                    return cur
+                except BaseException:
+                    self._pool.release(conn, broken=_end(conn))
+                    raise
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.stream_records") from exc
 
         cur = run_operation_sync(
@@ -262,19 +277,21 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             telemetry=self.telemetry,
             retry_if=_is_connection_error,
         )
+        conn = cur.connection
         try:
-            while rows := cur.fetchmany(_PREFETCH_ROWS):
+            while True:
+                try:
+                    rows = cur.fetchmany(_PREFETCH_ROWS)
+                    conn.commit()
+                except Exception as exc:
+                    raise map_postgres_error(exc, operation="postgres.stream_records") from exc
+                if not rows:
+                    return
                 cols = [d[0] for d in cur.description]
-                cur.connection.commit()
                 for row in rows:
                     yield dict(zip(cols, row))
-        except Exception as exc:
-            self._rollback()
-            raise map_postgres_error(exc, operation="postgres.stream_records") from exc
         finally:
-            if not cur.connection.closed:
-                cur.close()
-                cur.connection.commit()
+            self._pool.release(conn, broken=_end(conn, cur))
 
     def execute(self, statement: str, params: Any = None, **named: Any) -> WriteResult:
         """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows.
@@ -285,16 +302,15 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
         def run() -> WriteResult:
             try:
-                conn = self._get_conn()
-                with conn.cursor() as cur:
-                    cur.execute(statement, params)
-                    count = _affected_rows(cur.rowcount)
-                conn.commit()
-                return WriteResult(items_written=count)
+                with self._pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(statement, params)
+                        count = _affected_rows(cur.rowcount)
+                    conn.commit()
+                    return WriteResult(items_written=count)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.execute") from exc
 
         return run_operation_sync(
@@ -343,25 +359,24 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             written = 0
             json_columns: dict[tuple[str, ...], set[str]] = {}
             try:
-                conn = self._get_conn()
-                with conn.cursor() as cur:
-                    for batch in reader.batches(records, batch_size):
-                        for cols, group in [(columns, batch)] if columns else group_by_columns(batch):
-                            key = tuple(cols)
-                            if key not in json_columns and _has_list(group):
-                                json_columns[key] = self._json_columns(cur, table, cols)
-                            col_list = ", ".join(map(self._quote_identifier, cols))
-                            cur.copy_expert(
-                                f"COPY {table} ({col_list}) FROM STDIN",
-                                _copy_buffer(cols, group, json_columns.get(key, ())),
-                            )
-                        written += len(batch)
-                conn.commit()
-                return written
+                with self._pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        for batch in reader.batches(records, batch_size):
+                            for cols, group in [(columns, batch)] if columns else group_by_columns(batch):
+                                key = tuple(cols)
+                                if key not in json_columns and _has_list(group):
+                                    json_columns[key] = self._json_columns(cur, table, cols)
+                                col_list = ", ".join(map(self._quote_identifier, cols))
+                                cur.copy_expert(
+                                    f"COPY {table} ({col_list}) FROM STDIN",
+                                    _copy_buffer(cols, group, json_columns.get(key, ())),
+                                )
+                            written += len(batch)
+                    conn.commit()
+                    return written
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 if exc is reader.source_error:
                     raise
                 raise map_postgres_error(exc, operation="postgres.copy_records_to_table") from exc
@@ -393,19 +408,18 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         return self.copy_records_to_table(target, records, batch_size=batch_size)
 
     def close(self) -> None:
-        if self._conn is not None and not self._conn.closed:
-            self._conn.close()
-            self._conn = None
+        """Close all connections. The connector opens new ones when it is used again."""
+        self._pool.close()
 
     def ping(self) -> bool:
         """Check connection by running a simple query."""
         try:
-            conn = self._get_conn()
-            with conn.cursor() as cur:
-                cur.execute("SELECT 1")
-            return True
+            with self._pool.connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1")
+                conn.commit()
+                return True
         except Exception:
-            self._rollback()
             return False
 
     def read(self, target: str, /, **params: Any) -> Any:
@@ -496,20 +510,19 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         def run() -> BulkWriteResult:
             written = 0
             try:
-                conn = self._get_conn()
-                with conn.cursor() as cur:
-                    for cols, rows in groups:
-                        json_columns = self._json_columns(cur, target, cols) if _has_list(rows) else set()
-                        cur.executemany(
-                            _build_insert(cols),
-                            [tuple(_query_param(row[col], col in json_columns) for col in cols) for row in rows],
-                        )
-                        written += cur.rowcount or 0
-                conn.commit()
+                with self._pool.connection() as conn:
+                    with conn.cursor() as cur:
+                        for cols, rows in groups:
+                            json_columns = self._json_columns(cur, target, cols) if _has_list(rows) else set()
+                            cur.executemany(
+                                _build_insert(cols),
+                                [tuple(_query_param(row[col], col in json_columns) for col in cols) for row in rows],
+                            )
+                            written += cur.rowcount or 0
+                    conn.commit()
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.upsert") from exc
             return BulkWriteResult(items_written=written)
 
