@@ -582,10 +582,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#s3-jsonl-to-opensearch" class="md-nav__link">
+  <a href="#json-lines-from-object-storage-to-opensearch" class="md-nav__link">
     <span class="md-ellipsis">
       
-        S3 JSONL to OpenSearch
+        JSON Lines from object storage to OpenSearch
       
     </span>
   </a>
@@ -979,10 +979,10 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#s3-jsonl-to-opensearch" class="md-nav__link">
+  <a href="#json-lines-from-object-storage-to-opensearch" class="md-nav__link">
     <span class="md-ellipsis">
       
-        S3 JSONL to OpenSearch
+        JSON Lines from object storage to OpenSearch
       
     </span>
   </a>
@@ -1124,27 +1124,18 @@ functions. <code>concurrency</code> bounds active async work and still preserves
 
 <span class="n">summary</span> <span class="o">=</span> <span class="k">await</span> <span class="n">copy_records</span><span class="p">(</span><span class="n">mysql</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT * FROM events"</span><span class="p">),</span> <span class="n">index_rows</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">)</span>
 </code></pre></div>
-<h3 id="s3-jsonl-to-opensearch">S3 JSONL to OpenSearch<a class="headerlink" href="#s3-jsonl-to-opensearch" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
-
+<h3 id="json-lines-from-object-storage-to-opensearch">JSON Lines from object storage to OpenSearch<a class="headerlink" href="#json-lines-from-object-storage-to-opensearch" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.jsonlines</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_json_lines</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">multids.workflows</span><span class="w"> </span><span class="kn">import</span> <span class="n">copy_records</span>
-
-<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">json_lines</span><span class="p">():</span>
-    <span class="n">remainder</span> <span class="o">=</span> <span class="sa">b</span><span class="s2">""</span>
-    <span class="k">async</span> <span class="k">for</span> <span class="n">chunk</span> <span class="ow">in</span> <span class="n">s3</span><span class="o">.</span><span class="n">read_stream</span><span class="p">(</span><span class="s2">"my-bucket"</span><span class="p">,</span> <span class="s2">"exports/events.jsonl"</span><span class="p">):</span>
-        <span class="n">lines</span> <span class="o">=</span> <span class="p">(</span><span class="n">remainder</span> <span class="o">+</span> <span class="n">chunk</span><span class="p">)</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="sa">b</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
-        <span class="n">remainder</span> <span class="o">=</span> <span class="n">lines</span><span class="o">.</span><span class="n">pop</span><span class="p">()</span>
-        <span class="k">for</span> <span class="n">line</span> <span class="ow">in</span> <span class="n">lines</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">line</span><span class="p">:</span>
-                <span class="k">yield</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">line</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">remainder</span><span class="p">:</span>
-        <span class="k">yield</span> <span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">remainder</span><span class="p">)</span>
 
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">index_rows</span><span class="p">(</span><span class="n">batch</span><span class="p">):</span>
     <span class="k">await</span> <span class="n">opensearch</span><span class="o">.</span><span class="n">bulk_index</span><span class="p">(</span><span class="s2">"events"</span><span class="p">,</span> <span class="n">batch</span><span class="p">)</span>
 
-<span class="n">summary</span> <span class="o">=</span> <span class="k">await</span> <span class="n">copy_records</span><span class="p">(</span><span class="n">json_lines</span><span class="p">(),</span> <span class="n">index_rows</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">)</span>
+<span class="n">records</span> <span class="o">=</span> <span class="n">read_json_lines</span><span class="p">(</span><span class="n">s3</span><span class="p">,</span> <span class="s2">"my-bucket"</span><span class="p">,</span> <span class="s2">"exports/events.jsonl"</span><span class="p">)</span>
+<span class="n">summary</span> <span class="o">=</span> <span class="k">await</span> <span class="n">copy_records</span><span class="p">(</span><span class="n">records</span><span class="p">,</span> <span class="n">index_rows</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">)</span>
 </code></pre></div>
+<p><code>write_json_lines</code> does the opposite, and <code>JsonLinesSource</code> is a source for <code>transfer()</code>. They also work with Azure Blob
+Storage, Google Cloud Storage and local files.</p>
 <h2 id="transfer-a-table-and-resume-after-a-failure">Transfer a table and resume after a failure<a class="headerlink" href="#transfer-a-table-and-resume-after-a-failure" title="Permanent link">&para;</a></h2>
 <p><code>transfer</code> reads records from one connector and writes them to another. It converts values to the destination's column
 types, writes in batches, and saves its position after each batch.</p>

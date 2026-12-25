@@ -1021,6 +1021,22 @@ removal.</p>
 <td>Async multipart/resume support.</td>
 </tr>
 <tr>
+<td>Azure Blob Storage</td>
+<td>Yes</td>
+<td>Yes</td>
+<td><code>azure</code></td>
+<td><code>Async/SyncObjectStorage</code></td>
+<td>Same methods as S3; concurrent block uploads.</td>
+</tr>
+<tr>
+<td>Google Cloud Storage</td>
+<td>Yes</td>
+<td>Yes</td>
+<td><code>gcs</code></td>
+<td><code>Async/SyncObjectStorage</code></td>
+<td>Same methods as S3. Google's library is synchronous, so async mode uses threads.</td>
+</tr>
+<tr>
 <td>OpenSearch</td>
 <td>Yes</td>
 <td>Yes</td>
@@ -1060,10 +1076,18 @@ removal.</p>
 <td><code>Async/SyncRecordReader</code>, <code>Async/SyncRecordWriter</code></td>
 <td>Requires an OS ODBC driver.</td>
 </tr>
+<tr>
+<td>Redis</td>
+<td>Yes</td>
+<td>Yes</td>
+<td><code>redis</code></td>
+<td><code>Async/SyncObjectStorage</code></td>
+<td>Values, cached lookups, publish/subscribe. Not meant for bulk transfers.</td>
+</tr>
 </tbody>
 </table>
 <p>Athena is <strong>experimental</strong>: its unit tests use a fake client, and it is not tested against AWS in CI. All other
-connectors are tested against a real service on every change.</p>
+connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.</p>
 <p>Every connector conforms to the capability protocols in <code>multids.contracts</code>: object-storage connectors implement
 <code>read_object</code>, <code>write_object</code>, <code>list_object_page</code>, and <code>delete_object_ref</code>; record connectors implement <code>stream_records</code>
 and/or <code>write_records</code>. All connectors support <code>async with</code> / <code>with</code> as appropriate and expose idempotent <code>close()</code>
@@ -1114,6 +1138,24 @@ services:</p>
 <td><code>mssql/server:2022-latest</code> container</td>
 <td>3.11–3.13</td>
 <td>ODBC driver installed in CI</td>
+</tr>
+<tr>
+<td>Azure Blob Storage</td>
+<td>Azurite (emulator)</td>
+<td>3.11–3.13</td>
+<td>Every size, failed and cancelled uploads, replaced objects, presigned URLs</td>
+</tr>
+<tr>
+<td>Google Cloud Storage</td>
+<td><code>fake-gcs-server</code> (emulator)</td>
+<td>3.11–3.13</td>
+<td>As Azure; presigned URLs are checked offline</td>
+</tr>
+<tr>
+<td>Redis</td>
+<td><code>redis:7</code> container</td>
+<td>3.11–3.13</td>
+<td>Expiry, listing, cached lookups, messages, lost connections</td>
 </tr>
 <tr>
 <td>OpenSearch</td>

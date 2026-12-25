@@ -564,6 +564,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sync-azure-blob-storage-and-s3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sync Azure Blob Storage and S3
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#google-cloud-storage-to-opensearch-and-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Google Cloud Storage to OpenSearch, and back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cache-lookups-in-redis-and-announce-the-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache lookups in Redis, and announce the result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#use-another-database" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -944,6 +977,39 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#sync-azure-blob-storage-and-s3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Sync Azure Blob Storage and S3
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#google-cloud-storage-to-opensearch-and-back" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Google Cloud Storage to OpenSearch, and back
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cache-lookups-in-redis-and-announce-the-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cache lookups in Redis, and announce the result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#use-another-database" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1099,6 +1165,130 @@ fields.</p>
             <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
         <span class="p">)</span>
     <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Copied </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="si">}</span><span class="s2"> customers"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<h2 id="sync-azure-blob-storage-and-s3">Sync Azure Blob Storage and S3<a class="headerlink" href="#sync-azure-blob-storage-and-s3" title="Permanent link">&para;</a></h2>
+<p>This copies new and changed objects. Swap the two stores to copy in the other direction. Google Cloud Storage works the
+same way with <code>GCSConnector</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.azure_blob</span><span class="w"> </span><span class="kn">import</span> <span class="n">AzureBlobConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">S3Connector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.workflows</span><span class="w"> </span><span class="kn">import</span> <span class="n">copy_stream</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">sync</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">source_bucket</span><span class="p">,</span> <span class="n">destination</span><span class="p">,</span> <span class="n">destination_bucket</span><span class="p">,</span> <span class="n">prefix</span><span class="p">):</span>
+    <span class="n">existing</span> <span class="o">=</span> <span class="p">{</span><span class="n">item</span><span class="p">[</span><span class="s2">"Key"</span><span class="p">]:</span> <span class="n">item</span> <span class="k">async</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">destination</span><span class="o">.</span><span class="n">list_objects</span><span class="p">(</span><span class="n">destination_bucket</span><span class="p">,</span> <span class="n">prefix</span><span class="p">)}</span>
+    <span class="n">copied</span> <span class="o">=</span> <span class="mi">0</span>
+    <span class="k">async</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">list_objects</span><span class="p">(</span><span class="n">source_bucket</span><span class="p">,</span> <span class="n">prefix</span><span class="p">):</span>
+        <span class="n">key</span><span class="p">,</span> <span class="n">copy</span> <span class="o">=</span> <span class="n">item</span><span class="p">[</span><span class="s2">"Key"</span><span class="p">],</span> <span class="n">existing</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">item</span><span class="p">[</span><span class="s2">"Key"</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">copy</span> <span class="ow">and</span> <span class="n">copy</span><span class="p">[</span><span class="s2">"Size"</span><span class="p">]</span> <span class="o">==</span> <span class="n">item</span><span class="p">[</span><span class="s2">"Size"</span><span class="p">]</span> <span class="ow">and</span> <span class="n">copy</span><span class="p">[</span><span class="s2">"LastModified"</span><span class="p">]</span> <span class="o">&gt;=</span> <span class="n">item</span><span class="p">[</span><span class="s2">"LastModified"</span><span class="p">]:</span>
+            <span class="k">continue</span>
+        <span class="k">await</span> <span class="n">copy_stream</span><span class="p">(</span>
+            <span class="n">source</span><span class="p">,</span> <span class="n">destination</span><span class="p">,</span> <span class="n">source_args</span><span class="o">=</span><span class="p">(</span><span class="n">source_bucket</span><span class="p">,</span> <span class="n">key</span><span class="p">),</span> <span class="n">destination_args</span><span class="o">=</span><span class="p">(</span><span class="n">destination_bucket</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>
+        <span class="p">)</span>
+        <span class="n">copied</span> <span class="o">+=</span> <span class="mi">1</span>
+    <span class="k">return</span> <span class="n">copied</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="p">(</span>
+        <span class="n">AzureBlobConnector</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"AZURE_STORAGE_CONNECTION_STRING"</span><span class="p">])</span> <span class="k">as</span> <span class="n">azure</span><span class="p">,</span>
+        <span class="n">S3Connector</span><span class="p">()</span> <span class="k">as</span> <span class="n">s3</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="n">copied</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sync</span><span class="p">(</span><span class="n">azure</span><span class="p">,</span> <span class="s2">"my-container"</span><span class="p">,</span> <span class="n">s3</span><span class="p">,</span> <span class="s2">"my-bucket"</span><span class="p">,</span> <span class="s2">"exports/"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Copied </span><span class="si">{</span><span class="n">copied</span><span class="si">}</span><span class="s2"> objects"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<p>Objects that were deleted in the source stay in the destination.</p>
+<h2 id="google-cloud-storage-to-opensearch-and-back">Google Cloud Storage to OpenSearch, and back<a class="headerlink" href="#google-cloud-storage-to-opensearch-and-back" title="Permanent link">&para;</a></h2>
+<p><code>JsonLinesSource</code> reads a JSON Lines object record by record. The <code>id</code> of each record becomes the document <code>_id</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.gcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">GCSConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.jsonlines</span><span class="w"> </span><span class="kn">import</span> <span class="n">JsonLinesSource</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">GCSConnector</span><span class="p">()</span> <span class="k">as</span> <span class="n">gcs</span><span class="p">,</span> <span class="n">OpenSearchConnector</span><span class="p">(</span><span class="s2">"http://localhost:9200"</span><span class="p">)</span> <span class="k">as</span> <span class="n">opensearch</span><span class="p">:</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+            <span class="n">JsonLinesSource</span><span class="p">(</span><span class="n">gcs</span><span class="p">,</span> <span class="s2">"my-gcs-data"</span><span class="p">),</span>
+            <span class="n">opensearch</span><span class="p">,</span>
+            <span class="n">source_target</span><span class="o">=</span><span class="s2">"exports/events.jsonl"</span><span class="p">,</span>
+            <span class="n">destination_target</span><span class="o">=</span><span class="s2">"events"</span><span class="p">,</span>
+            <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">,</span>
+            <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Indexed </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="si">}</span><span class="s2"> events"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<p>The other direction writes all documents of an index into one object:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.gcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">GCSConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.jsonlines</span><span class="w"> </span><span class="kn">import</span> <span class="n">write_json_lines</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">GCSConnector</span><span class="p">()</span> <span class="k">as</span> <span class="n">gcs</span><span class="p">,</span> <span class="n">OpenSearchConnector</span><span class="p">(</span><span class="s2">"http://localhost:9200"</span><span class="p">)</span> <span class="k">as</span> <span class="n">opensearch</span><span class="p">:</span>
+
+        <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">documents</span><span class="p">():</span>
+            <span class="k">async</span> <span class="k">for</span> <span class="n">hit</span> <span class="ow">in</span> <span class="n">opensearch</span><span class="o">.</span><span class="n">scroll</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">,</span> <span class="p">{</span><span class="s2">"query"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"match_all"</span><span class="p">:</span> <span class="p">{}}}):</span>
+                <span class="k">yield</span> <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">hit</span><span class="p">[</span><span class="s2">"_id"</span><span class="p">],</span> <span class="o">**</span><span class="n">hit</span><span class="p">[</span><span class="s2">"_source"</span><span class="p">]}</span>
+
+        <span class="n">count</span> <span class="o">=</span> <span class="k">await</span> <span class="n">write_json_lines</span><span class="p">(</span><span class="n">gcs</span><span class="p">,</span> <span class="n">documents</span><span class="p">(),</span> <span class="s2">"my-gcs-data"</span><span class="p">,</span> <span class="s2">"backup/my-index.jsonl"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Saved </span><span class="si">{</span><span class="n">count</span><span class="si">}</span><span class="s2"> documents"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<h2 id="cache-lookups-in-redis-and-announce-the-result">Cache lookups in Redis, and announce the result<a class="headerlink" href="#cache-lookups-in-redis-and-announce-the-result" title="Permanent link">&para;</a></h2>
+<p>Each order needs the name of its customer. Redis keeps the names for five minutes, so the database is asked only once per
+customer. At the end, other programs that are subscribed to the channel <code>transfers</code> get a message.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.postgres</span><span class="w"> </span><span class="kn">import</span> <span class="n">PostgreSQLConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.redis</span><span class="w"> </span><span class="kn">import</span> <span class="n">RedisConnector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="p">(</span>
+        <span class="n">PostgreSQLConnector</span><span class="p">(</span><span class="s2">"postgresql://user:pass@localhost:5432/shop"</span><span class="p">)</span> <span class="k">as</span> <span class="n">postgres</span><span class="p">,</span>
+        <span class="n">OpenSearchConnector</span><span class="p">(</span><span class="s2">"http://localhost:9200"</span><span class="p">)</span> <span class="k">as</span> <span class="n">opensearch</span><span class="p">,</span>
+        <span class="n">RedisConnector</span><span class="p">(</span><span class="s2">"redis://localhost:6379/0"</span><span class="p">)</span> <span class="k">as</span> <span class="n">redis</span><span class="p">,</span>
+    <span class="p">):</span>
+
+        <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">load_name</span><span class="p">(</span><span class="n">user_id</span><span class="p">):</span>
+            <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">postgres</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT name FROM users WHERE id = :id"</span><span class="p">,</span> <span class="nb">id</span><span class="o">=</span><span class="n">user_id</span><span class="p">):</span>
+                <span class="k">return</span> <span class="n">row</span><span class="p">[</span><span class="s2">"name"</span><span class="p">]</span>
+
+        <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">add_user_name</span><span class="p">(</span><span class="n">order</span><span class="p">):</span>
+            <span class="n">user_id</span> <span class="o">=</span> <span class="n">order</span><span class="p">[</span><span class="s2">"user_id"</span><span class="p">]</span>
+            <span class="n">name</span> <span class="o">=</span> <span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">cached</span><span class="p">(</span><span class="sa">f</span><span class="s2">"user-name:</span><span class="si">{</span><span class="n">user_id</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="k">lambda</span><span class="p">:</span> <span class="n">load_name</span><span class="p">(</span><span class="n">user_id</span><span class="p">),</span> <span class="n">ttl</span><span class="o">=</span><span class="mi">300</span><span class="p">)</span>
+            <span class="k">return</span> <span class="p">{</span><span class="o">**</span><span class="n">order</span><span class="p">,</span> <span class="s2">"user_name"</span><span class="p">:</span> <span class="n">name</span><span class="p">}</span>
+
+        <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+            <span class="n">postgres</span><span class="p">,</span>
+            <span class="n">opensearch</span><span class="p">,</span>
+            <span class="n">source_target</span><span class="o">=</span><span class="s2">"SELECT id, user_id, total FROM orders ORDER BY id"</span><span class="p">,</span>
+            <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+            <span class="n">transform</span><span class="o">=</span><span class="n">add_user_name</span><span class="p">,</span>
+            <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">publish</span><span class="p">(</span><span class="s2">"transfers"</span><span class="p">,</span> <span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">({</span><span class="s2">"name"</span><span class="p">:</span> <span class="s2">"orders"</span><span class="p">,</span> <span class="s2">"records"</span><span class="p">:</span> <span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="p">}))</span>
 
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>

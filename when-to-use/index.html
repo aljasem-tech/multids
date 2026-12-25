@@ -937,7 +937,8 @@ decide whether it fits your task.</p>
 <ul>
 <li><strong>Copying tables between different databases</strong>, for example MySQL to PostgreSQL, with type conversion and resume after
   a failure.</li>
-<li><strong>Loading files into a database or a search index</strong>, for example JSON Lines from S3 into OpenSearch.</li>
+<li><strong>Loading files into a database or a search index</strong>, for example JSON Lines from S3, Azure or
+  Google Cloud into OpenSearch.</li>
 <li><strong>Services that use several data sources</strong> and want the same method names, error types, retries and timeouts for all
   of them.</li>
 <li><strong>Scripts and jobs that need no extra infrastructure.</strong> It is a library: there is no server, scheduler or agent.</li>
@@ -988,6 +989,7 @@ decide whether it fits your task.</p>
   from the destination.</li>
 <li><strong>SQL is not translated.</strong> Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.</li>
+<li><strong>Redis is a helper, not a destination.</strong> Use it to cache lookups or announce finished work, not to store large tables.</li>
 <li><strong>Athena support is read-only and experimental.</strong> It is not tested against AWS in CI.</li>
 </ul>
 <p>Next: <a href="../recipes/">Transfer recipes</a> or the <a href="../quickstart/">Quickstart</a>.</p>

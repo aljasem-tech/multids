@@ -688,6 +688,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-15-to-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.5 to 1.6
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-14-to-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -900,6 +911,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-15-to-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.5 to 1.6
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-14-to-15" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -977,6 +999,34 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-15-to-16">From 1.5 to 1.6<a class="headerlink" href="#from-15-to-16" title="Permanent link">&para;</a></h2>
+<p>No API was removed.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S3 and Athena retries</td>
+<td>Rejected requests, such as a missing object or denied access, fail at once. Before, they were sent four times. Throttling and server errors are still retried.</td>
+<td>Nothing, unless you relied on retries to wait until an object exists.</td>
+</tr>
+<tr>
+<td>S3 and Athena error types</td>
+<td>Throttling and server errors raise <code>ConnectorConnectionError</code> instead of <code>ConnectorOperationError</code>.</td>
+<td>Check code that catches <code>ConnectorOperationError</code> for them.</td>
+</tr>
+<tr>
+<td>Sync S3 <code>write_stream()</code></td>
+<td>It is no longer repeated after an error, because the stream is already used up.</td>
+<td>Catch the error and call it again with a new stream.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="from-14-to-15">From 1.4 to 1.5<a class="headerlink" href="#from-14-to-15" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

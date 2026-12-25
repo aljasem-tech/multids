@@ -525,6 +525,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#azure-blob-storage-and-google-cloud-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Azure Blob Storage and Google Cloud Storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#redis-values-cached-lookups-and-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Redis: values, cached lookups and messages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#opensearch-streaming-search-results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -983,6 +1005,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#azure-blob-storage-and-google-cloud-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Azure Blob Storage and Google Cloud Storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#redis-values-cached-lookups-and-messages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Redis: values, cached lookups and messages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#opensearch-streaming-search-results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1178,6 +1222,103 @@ last committed part instead of restarting from byte 0:</p>
 
 <span class="n">s3</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 </code></pre></div>
+<h2 id="azure-blob-storage-and-google-cloud-storage">Azure Blob Storage and Google Cloud Storage<a class="headerlink" href="#azure-blob-storage-and-google-cloud-storage" title="Permanent link">&para;</a></h2>
+<p>Both connectors have the same methods as <code>S3Connector</code>. A <code>bucket</code> is called container on Azure.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.azure_blob</span><span class="w"> </span><span class="kn">import</span> <span class="n">AzureBlobConnector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">AzureBlobConnector</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">environ</span><span class="p">[</span><span class="s2">"AZURE_STORAGE_CONNECTION_STRING"</span><span class="p">])</span> <span class="k">as</span> <span class="n">azure</span><span class="p">:</span>
+        <span class="k">await</span> <span class="n">azure</span><span class="o">.</span><span class="n">write_json</span><span class="p">({</span><span class="s2">"message"</span><span class="p">:</span> <span class="s2">"Hello"</span><span class="p">},</span> <span class="s2">"my-container"</span><span class="p">,</span> <span class="s2">"greeting.json"</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="k">await</span> <span class="n">azure</span><span class="o">.</span><span class="n">read_json</span><span class="p">(</span><span class="s2">"my-container"</span><span class="p">,</span> <span class="s2">"greeting.json"</span><span class="p">))</span>
+
+        <span class="k">async</span> <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">azure</span><span class="o">.</span><span class="n">list_keys</span><span class="p">(</span><span class="s2">"my-container"</span><span class="p">,</span> <span class="n">prefix</span><span class="o">=</span><span class="s2">"exports/"</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.gcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">GCSConnector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">numbers</span><span class="p">():</span>
+        <span class="k">for</span> <span class="n">number</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1_000</span><span class="p">):</span>
+            <span class="k">yield</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="se">\n</span><span class="s2">"</span><span class="o">.</span><span class="n">encode</span><span class="p">()</span>
+
+    <span class="k">async</span> <span class="k">with</span> <span class="n">GCSConnector</span><span class="p">()</span> <span class="k">as</span> <span class="n">gcs</span><span class="p">:</span>
+        <span class="k">await</span> <span class="n">gcs</span><span class="o">.</span><span class="n">write_stream</span><span class="p">(</span><span class="n">numbers</span><span class="p">(),</span> <span class="s2">"my-gcs-data"</span><span class="p">,</span> <span class="s2">"numbers.txt"</span><span class="p">)</span>
+        <span class="k">async</span> <span class="k">for</span> <span class="n">chunk</span> <span class="ow">in</span> <span class="n">gcs</span><span class="o">.</span><span class="n">read_stream</span><span class="p">(</span><span class="s2">"my-gcs-data"</span><span class="p">,</span> <span class="s2">"numbers.txt"</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">chunk</span><span class="p">))</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<p>An upload of any size needs only a few parts in memory, and the object appears when it is complete. If an upload fails, an
+existing object keeps its content. If an object is replaced while it is read, the read fails instead of mixing both
+versions.</p>
+<p><strong>Credentials</strong></p>
+<table>
+<thead>
+<tr>
+<th>Backend</th>
+<th>Options</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Azure</td>
+<td>A connection string, or <code>account_url</code> with <code>credential</code>: an account key, a SAS token, or an object from <code>azure.identity.aio</code> (<code>azure.identity</code> for the sync connector)</td>
+</tr>
+<tr>
+<td>Google</td>
+<td>The default credentials of the environment, <code>credentials_path</code> for a service account key file, or a <code>credentials</code> object</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Presigned URLs</strong> need an account key on Azure, and a service account key on Google. An upload to a URL from Azure must
+send the header <code>x-ms-blob-type: BlockBlob</code>.</p>
+<p><strong>Emulators:</strong> use the connection string of Azurite, or set <code>STORAGE_EMULATOR_HOST</code> for <code>fake-gcs-server</code>.</p>
+<p>The sync versions are <code>SyncAzureBlobConnector</code> and <code>SyncGCSConnector</code> in <code>multids.connectors.sync</code>.</p>
+<h2 id="redis-values-cached-lookups-and-messages">Redis: values, cached lookups and messages<a class="headerlink" href="#redis-values-cached-lookups-and-messages" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.redis</span><span class="w"> </span><span class="kn">import</span> <span class="n">RedisConnector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">load_settings</span><span class="p">():</span>
+    <span class="nb">print</span><span class="p">(</span><span class="s2">"Loading..."</span><span class="p">)</span>  <span class="c1"># only when the value is not cached</span>
+    <span class="k">return</span> <span class="p">{</span><span class="s2">"currency"</span><span class="p">:</span> <span class="s2">"EUR"</span><span class="p">}</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">RedisConnector</span><span class="p">(</span><span class="s2">"redis://localhost:6379/0"</span><span class="p">)</span> <span class="k">as</span> <span class="n">redis</span><span class="p">:</span>
+        <span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="s2">"last-run"</span><span class="p">,</span> <span class="s2">"2026-01-01"</span><span class="p">,</span> <span class="n">ttl</span><span class="o">=</span><span class="mi">3600</span><span class="p">)</span>
+        <span class="nb">print</span><span class="p">(</span><span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"last-run"</span><span class="p">))</span>
+
+        <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">2</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">cached</span><span class="p">(</span><span class="s2">"settings"</span><span class="p">,</span> <span class="n">load_settings</span><span class="p">,</span> <span class="n">ttl</span><span class="o">=</span><span class="mi">60</span><span class="p">))</span>
+
+        <span class="k">async</span> <span class="k">with</span> <span class="n">redis</span><span class="o">.</span><span class="n">subscribe</span><span class="p">(</span><span class="s2">"transfers"</span><span class="p">)</span> <span class="k">as</span> <span class="n">messages</span><span class="p">:</span>
+            <span class="k">await</span> <span class="n">redis</span><span class="o">.</span><span class="n">publish</span><span class="p">(</span><span class="s2">"transfers"</span><span class="p">,</span> <span class="s2">"orders finished"</span><span class="p">)</span>
+            <span class="k">async</span> <span class="k">for</span> <span class="n">message</span> <span class="ow">in</span> <span class="n">messages</span><span class="p">:</span>
+                <span class="nb">print</span><span class="p">(</span><span class="n">message</span><span class="o">.</span><span class="n">channel</span><span class="p">,</span> <span class="n">message</span><span class="o">.</span><span class="n">data</span><span class="p">)</span>
+                <span class="k">break</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<ul>
+<li><code>cached()</code> returns the JSON form of the value, so a decimal or a date comes back as text, whether it was cached or not.</li>
+<li>Redis does not store messages. A program that is not connected misses them.</li>
+<li><code>subscribe()</code> raises <code>ConnectorConnectionError</code> when the connection is lost, because messages may be missing.</li>
+<li><code>publish()</code> is never repeated automatically, so no message is sent twice.</li>
+</ul>
 <h2 id="opensearch-streaming-search-results">OpenSearch: streaming search results<a class="headerlink" href="#opensearch-streaming-search-results" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>

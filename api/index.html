@@ -699,6 +699,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#azureblobconnector-and-gcsconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AzureBlobConnector and GCSConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#redisconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RedisConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opensearchconnector-async" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1094,6 +1116,28 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#azureblobconnector-and-gcsconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AzureBlobConnector and GCSConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#redisconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RedisConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#opensearchconnector-async" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1445,6 +1489,66 @@ specific subclass for targeted handling.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="azureblobconnector-and-gcsconnector-async">AzureBlobConnector and GCSConnector (async)<a class="headerlink" href="#azureblobconnector-and-gcsconnector-async" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>AzureBlobConnector(
+    connection_string=None, *, account_url=None, credential=None,
+    part_size=8388608, max_concurrency=4,
+    max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0, telemetry=None,
+)
+GCSConnector(
+    project=None, *, credentials=None, credentials_path=None, endpoint_url=None,
+    part_size=8388608, max_concurrency=4,
+    max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0, telemetry=None,
+)
+</code></pre></div>
+<p>Both have the methods of <code>S3Connector</code>, except that <code>write_stream</code> has no options for resume, checkpoints and progress.
+<code>bucket</code> is the container on Azure. See <a href="../usage/#azure-blob-storage-and-google-cloud-storage">Usage</a> for credentials.</p>
+<p><code>bulk_write(prefix, records, bucket=...)</code> and <code>upsert(...)</code> store one object per record, named by its <code>key</code> or <code>id</code>, so
+the connectors can be the destination of <code>transfer()</code>. A record without a key raises <code>ValueError</code>.</p>
+<h3 id="redisconnector-async">RedisConnector (async)<a class="headerlink" href="#redisconnector-async" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>RedisConnector(
+    url="redis://localhost:6379/0",
+    *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None,
+)
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>get(key)</code> / <code>set(key, value, ttl=None)</code></td>
+<td>Read and store bytes; <code>ttl</code> is in seconds</td>
+</tr>
+<tr>
+<td><code>get_json(key)</code> / <code>set_json(key, value, ttl=None)</code></td>
+<td>JSON helpers</td>
+</tr>
+<tr>
+<td><code>get_many(keys, batch_size=1000)</code> / <code>set_many(values, ttl=None, batch_size=1000)</code></td>
+<td>Many keys with few requests</td>
+</tr>
+<tr>
+<td><code>delete_keys(keys)</code> / <code>list_keys(prefix="")</code></td>
+<td>Delete and list keys</td>
+</tr>
+<tr>
+<td><code>cached(key, load, ttl=None)</code></td>
+<td>Return the cached value, or call <code>load</code> and store its result</td>
+</tr>
+<tr>
+<td><code>publish(channel, message)</code></td>
+<td>Send a message; returns the number of receivers</td>
+</tr>
+<tr>
+<td><code>subscribe(*channels)</code></td>
+<td>Async-iterate over messages with <code>channel</code> and <code>data</code></td>
+</tr>
+</tbody>
+</table>
 <h3 id="opensearchconnector-async">OpenSearchConnector (async)<a class="headerlink" href="#opensearchconnector-async" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code>OpenSearchConnector(
     base_url, api_key=None, basic_auth=None,
@@ -1635,6 +1739,14 @@ specific subclass for targeted handling.</p>
 <td><code>S3Connector</code></td>
 </tr>
 <tr>
+<td><code>SyncAzureBlobConnector</code></td>
+<td><code>AzureBlobConnector</code></td>
+</tr>
+<tr>
+<td><code>SyncGCSConnector</code></td>
+<td><code>GCSConnector</code></td>
+</tr>
+<tr>
 <td><code>SyncOpenSearchConnector</code></td>
 <td><code>OpenSearchConnector</code></td>
 </tr>
@@ -1653,6 +1765,10 @@ specific subclass for targeted handling.</p>
 <tr>
 <td><code>SyncAthenaConnector</code></td>
 <td><code>AthenaConnector</code></td>
+</tr>
+<tr>
+<td><code>SyncRedisConnector</code></td>
+<td><code>RedisConnector</code></td>
 </tr>
 </tbody>
 </table>
@@ -1696,6 +1812,30 @@ specific subclass for targeted handling.</p>
 </tr>
 </tbody>
 </table>
+<p><code>multids.jsonlines</code> reads and writes JSON Lines in object storage and local files, holding only a small part in memory:</p>
+<table>
+<thead>
+<tr>
+<th>Helper</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>read_json_lines(connector, bucket, key)</code></td>
+<td>Yield the value of each line</td>
+</tr>
+<tr>
+<td><code>write_json_lines(connector, records, bucket, key)</code></td>
+<td>Write records as one object; returns their number</td>
+</tr>
+<tr>
+<td><code>JsonLinesSource(connector, bucket)</code></td>
+<td>Source for <code>transfer()</code>, with the key as <code>source_target</code></td>
+</tr>
+</tbody>
+</table>
+<p>Leave out <code>bucket</code> for local files.</p>
 <h2 id="telemetry">Telemetry<a class="headerlink" href="#telemetry" title="Permanent link">&para;</a></h2>
 <p><code>multids.telemetry.Telemetry</code> provides structured events. Inject it into any connector via <code>telemetry=</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">S3Connector</span>

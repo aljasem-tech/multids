@@ -1049,9 +1049,13 @@ self-contained and runnable.</p>
 <p>Add the extras for the backends you need:</p>
 <div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[local]'</span><span class="w">          </span><span class="c1"># local files (aiofiles)</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[s3]'</span><span class="w">             </span><span class="c1"># Amazon S3 + local files</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[azure]'</span><span class="w">          </span><span class="c1"># Azure Blob Storage</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[gcs]'</span><span class="w">            </span><span class="c1"># Google Cloud Storage</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[opensearch]'</span><span class="w">     </span><span class="c1"># OpenSearch / Elasticsearch</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[mysql]'</span><span class="w">          </span><span class="c1"># MySQL (asyncmy + SQLAlchemy)</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[postgres]'</span><span class="w">       </span><span class="c1"># PostgreSQL (asyncpg + psycopg2)</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[sqlserver]'</span><span class="w">      </span><span class="c1"># SQL Server (requires an ODBC driver)</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[redis]'</span><span class="w">          </span><span class="c1"># Redis</span>
 pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[all]'</span><span class="w">            </span><span class="c1"># everything</span>
 </code></pre></div>
 <h2 id="2-your-first-connector-async">2. Your first connector (async)<a class="headerlink" href="#2-your-first-connector-async" title="Permanent link">&para;</a></h2>
