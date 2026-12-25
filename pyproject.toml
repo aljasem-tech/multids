@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "multids"
-version = "1.4.0"
+version = "1.5.0"
 description = "Async multi-data-source connectors (S3, OpenSearch, Athena, MySQL, SQL Server, local files) with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening."
 authors = ["Khaldoun Aljasem <khaldoun.aljasem@gmail.com>"]
 readme = "README.md"

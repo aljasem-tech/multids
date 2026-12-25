@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-25
+
 ### Added
 
 - **S3 `delete_objects()`** deletes many objects with up to 1,000 keys per request, and reports the keys that S3 refused to delete.
