@@ -176,5 +176,5 @@ def test_mssql_execute_reconnects_after_a_lost_connection(mock_pyodbc):
 
     c.execute("DELETE FROM tbl WHERE id = ?", (1,))
 
-    fresh.cursor.return_value.execute.assert_called_once_with("DELETE FROM tbl WHERE id = ?", (1,))
+    fresh.cursor.return_value.execute.assert_called_once_with("DELETE FROM tbl WHERE id = ?", [1])
     fresh.commit.assert_called_once_with()

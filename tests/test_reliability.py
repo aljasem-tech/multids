@@ -195,18 +195,17 @@ def test_dlq_filters_by_backend():
 
 def test_token_bucket_rate_limiter_acquire():
     import asyncio as _asyncio
+    import time as _time
 
-    limiter = TokenBucketRateLimiter(rate=100.0, capacity=1.0)
+    limiter = TokenBucketRateLimiter(rate=10.0, capacity=1.0)
 
     async def run():
-        start = _asyncio.get_event_loop().time()
+        start = _time.perf_counter()  # The event loop clock is too coarse on Windows.
         await limiter.acquire()
-        await limiter.acquire()  # second token needs ~0.01s at 100/s
-        elapsed = _asyncio.get_event_loop().time() - start
-        return elapsed
+        await limiter.acquire()  # second token needs ~0.1s at 10/s
+        return _time.perf_counter() - start
 
-    elapsed = _asyncio.run(run())
-    assert elapsed >= 0.005
+    assert _asyncio.run(run()) >= 0.05
 
 
 def test_token_bucket_invalid_rate():
