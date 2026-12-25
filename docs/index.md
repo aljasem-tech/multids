@@ -33,6 +33,8 @@ asyncio.run(main())
 
 - [Transfer recipes](recipes.md) — complete programs for common transfers
 - [Data workflows](workflows.md) — copy and transform data between connectors without buffering
+- [Performance](performance.md) — batch sizes, connection pools and large files
+- [Deployment](deployment.md) — a scheduled job with Docker Compose and Kubernetes
 - [Reliability & Observability](observability.md) — retries, timeouts, telemetry, and the error hierarchy
 - [Migration Guide](migration.md) — what to check when you upgrade
 - [Write your own connector](plugins.md) — connect another backend

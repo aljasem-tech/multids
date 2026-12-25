@@ -66,10 +66,11 @@ After any operation raises, the connector must leave the system in one of these 
 - **No partial batch**: a batch is either fully submitted or not at all (the writer is called once per batch).
 - **Checkpoint**: callers needing resume must pass a `write_batch` that is idempotent or tracks its own offset.
 
-### 3.3 S3 multipart
-- **Cleanup**: on success, the multipart upload is completed and the checkpoint removed. On failure without resume,
-  the incomplete upload is **not** auto-aborted (the caller/S3 lifecycle policy handles it); with `resume=True`, the
-  upload id is preserved in the checkpoint for continuation.
+### 3.3 Uploads in parts (S3, Azure, Google Cloud)
+- **No partial object**: the object appears when the upload is complete.
+- **Without a checkpoint**: a failed upload to S3 is aborted. Azure and Google remove unfinished uploads after a week.
+- **With a checkpoint**: finished parts stay stored. On resume, each one is compared with the stream by its SHA-256 digest
+  and is not sent again. A different stream raises `ValueError`.
 
 ### 3.4 SQL transactions
 - **Atomicity**: `execute`, `execute_many`, `bulk_insert`, and `write_records` each run inside a single transaction

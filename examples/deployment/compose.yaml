@@ -1,0 +1,48 @@
+# Try it: write a password into mysql_password.txt and postgres_password.txt, then
+#   docker compose up -d --wait mysql postgres
+#   docker compose run --rm sync
+services:
+  sync:
+    build:
+      context: .
+      args:
+        MULTIDS: ${MULTIDS:-multids[mysql,postgres]>=1.7}
+    init: true
+    profiles: [ job ]
+    secrets: [ mysql_password, postgres_password ]
+    volumes: [ "state:/state" ]
+
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_USER: sync
+      MYSQL_PASSWORD_FILE: /run/secrets/mysql_password
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    secrets: [ mysql_password ]
+    volumes: [ "./mysql.sql:/docker-entrypoint-initdb.d/orders.sql:ro" ]
+    healthcheck:
+      # Over the network, because the server that runs orders.sql only listens on a socket.
+      test: mysql -h 127.0.0.1 -u sync -p"$$(cat /run/secrets/mysql_password)" shop -e "SELECT 1"
+      interval: 3s
+      retries: 40
+
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: sync
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [ postgres_password ]
+    volumes: [ "./postgres.sql:/docker-entrypoint-initdb.d/orders.sql:ro" ]
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U sync
+      interval: 3s
+      retries: 40
+
+secrets:
+  mysql_password: { file: ./mysql_password.txt }
+  postgres_password: { file: ./postgres_password.txt }
+
+volumes:
+  state:

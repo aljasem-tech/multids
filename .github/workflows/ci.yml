@@ -51,6 +51,8 @@ jobs:
 
       - name: Validate documentation examples
         run: python tools/validate_docs.py
+      - name: Check the syntax of the Kubernetes example
+        run: python -c "import yaml; print(len(list(yaml.safe_load_all(open('examples/deployment/kubernetes.yaml')))))"
 
       - name: Run local usage example
         run: python examples/basic_usage.py

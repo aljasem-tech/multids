@@ -3,6 +3,20 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.6 to 1.7
+
+**If you used `resume=True` for uploads to S3, check those objects.** Earlier versions added the whole stream after the
+parts that were already stored, so the object could contain data twice. Compare its size with the source.
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| S3 `write_stream(resume=True)` | Pass the whole stream from its beginning, as the documentation always showed. Other content raises `ValueError`. | If you passed only the rest of the stream, pass all of it. |
+| S3 checkpoint files | They have a new format. A file from an older version is ignored, and the upload starts again. | Remove unfinished uploads of older versions, for example with a lifecycle rule. |
+| `S3Connector` | It keeps its connections open until `close()`. | Call `close()` or use `async with`. Otherwise Python can warn about unclosed connections. |
+| Sync PostgreSQL and SQL Server | They use a pool of up to 10 connections, so threads can share a connector. Session settings, such as `SET search_path`, apply to one connection only. | For one connection as before, pass `pool_config=PoolConfig(max_size=1)`, and do not run statements while you read a stream. Put session settings into the connection string. |
+| asyncpg | The async PostgreSQL connector needs version 0.30 or later. | Update it if you pin an older version. |
+| `PoolConfig` | `max_size` must be at least 1, and `min_size` not above `max_size`. MySQL uses `max_overflow` and `pool_timeout`, which were ignored. | Check your values. |
+
 ## From 1.5 to 1.6
 
 No API was removed.

@@ -1,0 +1,43 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: sync-orders
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid # Two runs must not write the same state file.
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 60
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            fsGroup: 10001
+          containers:
+            - name: sync
+              image: registry.example.com/sync-orders:1.0
+              env:
+                - { name: SECRETS_DIR, value: /secrets }
+              resources:
+                requests: { cpu: 100m, memory: 128Mi }
+                limits: { memory: 512Mi }
+              volumeMounts:
+                - { name: state, mountPath: /state }
+                # Mount the directory, not single files (subPath): only then does Kubernetes update changed secrets.
+                - { name: secrets, mountPath: /secrets, readOnly: true }
+          volumes:
+            - name: state
+              persistentVolumeClaim: { claimName: sync-orders-state }
+            - name: secrets
+              secret: { secretName: sync-orders } # with the keys mysql_password and postgres_password
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sync-orders-state
+spec:
+  accessModes: [ ReadWriteOnce ]
+  resources: { requests: { storage: 100Mi } }

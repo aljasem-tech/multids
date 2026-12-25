@@ -7,8 +7,9 @@ decide whether it fits your task.
 
 - **Copying tables between different databases**, for example MySQL to PostgreSQL, with type conversion and resume after
   a failure.
-- **Loading files into a database or a search index**, for example JSON Lines from S3, Azure or
-  Google Cloud into OpenSearch.
+- **Loading files into a database or a search index**, for example JSON Lines or Parquet from S3, Azure or Google Cloud
+  into OpenSearch.
+- **Keeping a copy up to date**, by copying new and changed rows every few minutes.
 - **Services that use several data sources** and want the same method names, error types, retries and timeouts for all
   of them.
 - **Scripts and jobs that need no extra infrastructure.** It is a library: there is no server, scheduler or agent.
@@ -28,8 +29,8 @@ decide whether it fits your task.
 ## What to know before you start
 
 - **Tables are not created for you.** The destination table must exist. OpenSearch creates an index on the first write.
-- **Deleted rows are not noticed.** `transfer` copies the rows that the source query returns. It does not remove rows
-  from the destination.
+- **Deleted rows are not noticed.** `transfer` and `sync_changes` copy rows. They do not remove rows from the
+  destination.
 - **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.
 - **Redis is a helper, not a destination.** Use it to cache lookups or announce finished work, not to store large tables.

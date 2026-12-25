@@ -79,7 +79,7 @@ S3Connector(
     min_multipart_upload_size=5242880,
     enforce_min_part_size=False, spill_to_disk_threshold=33554432,
     max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0,
-    telemetry=None,
+    telemetry=None, pool_config=None,
 )
 ```
 
@@ -109,7 +109,7 @@ GCSConnector(
 )
 ```
 
-Both have the methods of `S3Connector`, except that `write_stream` has no options for resume, checkpoints and progress.
+Both have the methods of `S3Connector`. `write_stream` accepts `checkpoint_path` and `resume`, but no progress callback.
 `bucket` is the container on Azure. See [Usage](usage.md#azure-blob-storage-and-google-cloud-storage) for credentials.
 
 `bulk_write(prefix, records, bucket=...)` and `upsert(...)` store one object per record, named by its `key` or `id`, so
@@ -120,7 +120,7 @@ the connectors can be the destination of `transfer()`. A record without a key ra
 ```text
 RedisConnector(
     url="redis://localhost:6379/0",
-    *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None,
+    *, password=None, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None, pool_config=None,
 )
 ```
 
@@ -140,7 +140,7 @@ RedisConnector(
 OpenSearchConnector(
     base_url, api_key=None, basic_auth=None,
     timeout=30.0, max_retries=3, backoff_factor=0.5, max_backoff=30.0,
-    telemetry=None,
+    telemetry=None, pool_config=None,
 )
 ```
 
@@ -158,7 +158,7 @@ OpenSearchConnector(
 ### SQLConnectorBase / MySQLConnector (async)
 
 ```text
-MySQLConnector(url, *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None)
+MySQLConnector(url, *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None, pool_config=None)
 ```
 
 | Method                                              | Description                              |
@@ -179,17 +179,25 @@ It has the methods of `MySQLConnector`. `bulk_insert` and `write_records` use CO
 ### MSSQLConnector (async)
 
 ```text
-MSSQLConnector(dsn_or_url, *, max_retries=3, ..., telemetry=None)
+MSSQLConnector(dsn, ..., max_retries=3, telemetry=None, pool_config=None)
 ```
 
 | Method              | Description                          |
 |---------------------|--------------------------------------|
-| `connect_pool()`    | Create the ODBC connection pool      |
+| `connect_pool()`    | Create the ODBC connection pool; optional |
 | `fetch_rows(query, **params)` | Fetch rows as dicts; use `await` or `async for` |
 | `execute(statement, **params)` | Run a statement; returns `WriteResult` |
 | `bulk_insert(table, rows, chunk_size=1000)` | Bulk insert; returns `BulkWriteResult` |
 | `stream_records(query)` / `write_records(table, records)` | Record-reader/writer contract |
 | `close()`           | Close the pool                       |
+
+### Connection pools and passwords
+
+| Name | Purpose |
+|------|---------|
+| `pool_config=PoolConfig(...)` | Limits of the connection pool; see [Performance](performance.md#connections) |
+| `pool_stats` | `active`, `idle` and `max_size` of a SQL or OpenSearch connector |
+| `multids.secret_providers` | `AWSSecret`, `VaultSecret`, `FileSecret`, `EnvironmentSecret`; see [Passwords that change](usage.md#passwords-that-change) |
 
 ### Query parameters
 
@@ -253,6 +261,7 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 | `filter_records(records, predicate)`          | Filter records                                                 |
 | `batch_records(records, size=N)`              | Group records into batches                                     |
 | `transfer(source, destination, ...)`          | Copy records with type conversion, checkpoints and resume      |
+| `sync_changes(source, destination, ...)`      | Copy only new and changed records; import it from `multids`    |
 | `stream_transfer(source, destination, ...)`   | Like `transfer`, but yields the progress after each batch      |
 
 `multids.jsonlines` reads and writes JSON Lines in object storage and local files, holding only a small part in memory:
@@ -262,6 +271,14 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 | `read_json_lines(connector, bucket, key)`     | Yield the value of each line                                   |
 | `write_json_lines(connector, records, bucket, key)` | Write records as one object; returns their number        |
 | `JsonLinesSource(connector, bucket)`          | Source for `transfer()`, with the key as `source_target`       |
+
+`multids.parquet` does the same for Parquet files, through a temporary file on disk:
+
+| Helper                                        | Purpose                                                        |
+|-----------------------------------------------|----------------------------------------------------------------|
+| `read_parquet(connector, bucket, key, columns=None, batch_size=10_000)` | Yield each row as a dictionary       |
+| `write_parquet(connector, records, bucket, key, schema=None, compression="snappy")` | Write records as one file; returns their number |
+| `ParquetSource(connector, bucket, columns=None)` | Source for `transfer()`, with the key as `source_target`    |
 
 Leave out `bucket` for local files.
 

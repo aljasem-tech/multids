@@ -57,6 +57,7 @@ pip install 'multids[postgres]'         # PostgreSQL (asyncpg + psycopg2)
 pip install 'multids[sqlserver]'        # SQL Server (aioodbc + pyodbc)
 pip install 'multids[redis]'            # Redis
 pip install 'multids[local]'            # Local files (aiofiles)
+pip install 'multids[parquet]'          # Parquet files, next to a storage extra
 
 # Or install everything:
 pip install 'multids[all]'
@@ -178,10 +179,10 @@ asyncio.run(main())
 
 ---
 
-## S3: multipart and resumable uploads
+## Large and resumable uploads
 
-`S3Connector` automatically switches from a single `put_object` to a multipart upload when the payload exceeds
-`min_multipart_upload_size` (default 5 MiB). You can also force multipart for checkpoint-based resume.
+`write_stream()` of the S3, Azure and Google Cloud connectors sends large streams in parts. With `checkpoint_path`, an
+interrupted upload can continue:
 
 ```python
 import asyncio
@@ -189,40 +190,26 @@ from multids.connectors.s3 import S3Connector
 
 
 async def main():
-    s3 = S3Connector(part_size=5 * 1024 * 1024)
-
     async def stream():
-        for _ in range(100):
-            yield b"{" + b" " * 1024 + b"}\n"
+        for _ in range(20):
+            yield b"x" * (1024 * 1024)
 
-    checkpoint = "/tmp/uploads/my-object.chk"
-
-    # First attempt: start upload and write a checkpoint
-    await s3.write_stream(
-        stream(),
-        "my-bucket",
-        "my-object.json",
-        checkpoint_path=checkpoint,
-        force_multipart=True,
-    )
-
-    # If interrupted, rerun with resume=True — committed parts are not re-uploaded
-    await s3.write_stream(
-        stream(),
-        "my-bucket",
-        "my-object.json",
-        checkpoint_path=checkpoint,
-        resume=True,
-    )
-
-    await s3.close()
+    async with S3Connector() as s3:
+        # Run this again after an interruption. Pass the whole stream each time.
+        await s3.write_stream(
+            stream(),
+            "my-bucket",
+            "big-file.bin",
+            checkpoint_path="big-file.checkpoint",
+            resume=True,
+        )
 
 
 asyncio.run(main())
 ```
 
-The checkpoint file stores the `bucket`, `key`, `upload_id`, and completed parts so a retry continues from the last
-committed part instead of restarting from byte 0.
+The connector compares the stream with the parts that are stored already, and sends only the missing ones. A stream with
+other content raises `ValueError`.
 
 ---
 
@@ -424,9 +411,16 @@ async def main():
 asyncio.run(main())
 ```
 
-To copy tables between databases, keep two object stores in step, or cache lookups in Redis, see the complete programs
-in [docs/recipes.md](docs/recipes.md). For record transforms, batching, and checkpoints, see
-[docs/workflows.md](docs/workflows.md).
+More tools for moving data:
+
+- `transfer()` copies a table or query to another database or to OpenSearch, and can resume after a failure.
+- `sync_changes()` copies only the records that are new or changed since the last run.
+- `multids.jsonlines` and `multids.parquet` read and write files with records, in object storage or on disk.
+- `multids.secret_providers` reads passwords from AWS Secrets Manager, Vault, files or environment variables, and picks up
+  changed passwords without a restart.
+
+See the complete programs in [docs/recipes.md](docs/recipes.md), the details in [docs/workflows.md](docs/workflows.md),
+and the guides for [performance](docs/performance.md) and [deployment](docs/deployment.md).
 
 ---
 

@@ -514,3 +514,17 @@ jobs:
           PY
       - name: Run every documentation example
         run: pytest tests/integration/test_doc_examples_live.py -q -rs
+      - name: Run the Docker Compose example
+        working-directory: examples/deployment
+        env:
+          MULTIDS: "multids[mysql,postgres] @ https://github.com/${{ github.repository }}/archive/${{ github.sha }}.tar.gz"
+        run: |
+          echo 'first p@ss:word/#1' > mysql_password.txt
+          echo 'second p@ss:word/#2' > postgres_password.txt
+          docker compose up -d --wait mysql postgres
+          docker compose run --rm sync 2>&1 | tee first.log
+          docker compose exec -T mysql sh -c 'mysql -u sync -p"$(cat /run/secrets/mysql_password)" shop -e "UPDATE orders SET total = 99 WHERE id = 1"'
+          docker compose run --rm sync
+          docker compose exec -T postgres psql -U sync shop -Atc 'SELECT id, customer, total FROM orders ORDER BY id' | tee rows.txt
+          grep -q 'copied 2 orders' first.log
+          diff rows.txt <(printf '1|Ada|99.00\n2|Grace|20.00\n')

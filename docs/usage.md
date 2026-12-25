@@ -35,8 +35,9 @@ async def run():
 asyncio.run(run())
 ```
 
-If the upload is interrupted, rerun with `resume=True` and the same `checkpoint_path`. The connector resumes from the
-last committed part instead of restarting from byte 0:
+If the upload is interrupted, call it again with `resume=True`, the same `checkpoint_path` and **the whole stream from its
+beginning**. The connector compares it with the parts that are stored already and sends only the missing ones. If the
+content is different, it raises `ValueError`:
 
 ```python
 import asyncio
@@ -166,6 +167,10 @@ An upload of any size needs only a few parts in memory, and the object appears w
 existing object keeps its content. If an object is replaced while it is read, the read fails instead of mixing both
 versions.
 
+**Resume** works as for S3, with `checkpoint_path` and `resume=True`, also in the sync connectors. Azure and Google keep
+unfinished uploads for one week; after that, the upload starts from the beginning. Keep the checkpoint file of a Google
+upload private: it contains an address with which anyone can continue the upload.
+
 **Credentials**
 
 | Backend | Options |
@@ -177,6 +182,7 @@ versions.
 send the header `x-ms-blob-type: BlockBlob`.
 
 **Emulators:** use the connection string of Azurite, or set `STORAGE_EMULATOR_HOST` for `fake-gcs-server`.
+`fake-gcs-server` cannot resume uploads; Google's `storage-testbench` can.
 
 The sync versions are `SyncAzureBlobConnector` and `SyncGCSConnector` in `multids.connectors.sync`.
 
@@ -364,6 +370,99 @@ async def run_query():
 
 
 asyncio.run(run_query())
+```
+
+## Parquet files
+
+`multids.parquet` works with S3, Azure Blob Storage, Google Cloud Storage and local files. Install `multids[parquet]`.
+
+```python
+import asyncio
+import datetime
+
+from multids.connectors.local import LocalConnector
+from multids.parquet import read_parquet, write_parquet
+
+
+async def main():
+    local = LocalConnector()
+    records = ({"id": number, "day": datetime.date(2026, 1, 1)} for number in range(100_000))
+    await write_parquet(local, records, "days.parquet")
+
+    async for row in read_parquet(local, "days.parquet", columns=["id"]):
+        if row["id"] == 99_999:
+            print(row)
+
+
+asyncio.run(main())
+```
+
+For object storage, pass the bucket before the key: `write_parquet(s3, records, "my-bucket", "days.parquet")`.
+
+The column types come from the first 10,000 records (`batch_size`). A later record that does not fit raises `ValueError`
+and nothing is written. That happens, for example, if a column is empty in all of the first records, or has whole numbers
+there and fractions later. Then pass the types as `schema`, a `pyarrow.Schema`. Values are never rounded or cut to fit,
+and UUIDs are stored as text. When reading, nanoseconds are cut to microseconds, because Python has no smaller unit.
+
+## Passwords that change
+
+A connector accepts a provider in place of a password or connection string. It asks the provider for each new connection,
+so a rotated password is used without a restart:
+
+```python
+import asyncio
+from pathlib import Path
+
+from multids.connectors.postgres import PostgreSQLConnector
+from multids.secret_providers import FileSecret
+
+
+async def main():
+    Path("postgres_url").write_text("postgresql://user:pass@localhost:5432/db")
+
+    async with PostgreSQLConnector(FileSecret("postgres_url")) as postgres:
+        async for row in postgres.fetch_rows("SELECT 1 AS one"):
+            print(row)
+
+
+asyncio.run(main())
+```
+
+| Provider | Reads | Cached for |
+|----------|-------|------------|
+| `AWSSecret("prod/db")` | AWS Secrets Manager; needs `multids[s3]` or `multids[sync]` | 5 minutes |
+| `VaultSecret("prod/db")` | The key-value engine (version 2) of HashiCorp Vault or OpenBao | 5 minutes |
+| `FileSecret("/run/secrets/db")` | A file, such as a mounted secret of Docker or Kubernetes | 10 seconds |
+| `EnvironmentSecret("DB_PASSWORD")` | An environment variable | Not cached |
+
+- **Secrets with several fields:** `field="password"` returns one of them, and `template` builds a connection string:
+  `AWSSecret("prod/db", template="postgresql://{username}:{password}@{host}:{port}/{dbname}")`. Special characters are
+  escaped. A secret that is plain text has the field `value`.
+- **Rotation:** when a connection fails, the connector reads the secret again, whatever its age, and tries once more if it
+  has changed. Open connections stay in use, because databases check the password only at the start.
+- **Your own source:** pass any function without arguments that returns the value. Async connectors accept `async`
+  functions too.
+
+| Connector | Parameter |
+|-----------|-----------|
+| PostgreSQL, SQL Server | `dsn` |
+| MySQL | `url` |
+| Redis | `password`; put the user name into the URL |
+| OpenSearch | `api_key`, or `basic_auth` as `"name:password"` |
+
+S3, Athena, Azure and Google Cloud use the credential systems of their own libraries, which renew credentials themselves.
+
+In a configuration file, write the provider as a mapping:
+
+```yaml
+connectors:
+  orders:
+    type: postgres
+    settings:
+      dsn:
+        secret: vault   # or aws, file, environment
+        path: prod/db   # secret_id for aws, name for environment
+        template: postgresql://{username}:{password}@db.example.com/orders
 ```
 
 ## Next steps

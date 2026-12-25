@@ -8,7 +8,7 @@ Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL, PostgreSQL,
 - **Async-first design** with streaming reads/writes, plus a `Sync*` twin for every connector
 - **Protocol-based architecture** for extensibility
 - **Optional drivers**: the package and all connector modules import without any extras installed
-- **S3 multipart uploads with resumability** via checkpoint files
+- **Resumable uploads** to S3, Azure and Google Cloud via checkpoint files
 
 ## Architecture & Key Components
 
@@ -34,6 +34,8 @@ step when changing behaviour.
   default), checkpoint-based resume via `checkpoint_path` parameter
 - **`AzureBlobConnector`** / **`GCSConnector`**: The S3 methods, implemented once in `_object_store.py`; each backend adds
   only its own requests
+- **`_uploads.py`**: Checkpoints and parallel parts, shared by the S3 and object-store connectors
+- **`_secret.py`** and **`sync/_pool.py`**: Changing passwords, and the pool of the sync PostgreSQL and SQL Server connectors
 - **`RedisConnector`**: Values, cached lookups and publish/subscribe
 - **`LocalConnector`**: File I/O using `aiofiles` with a 64 KiB default read chunk size
 - **`SQLConnectorBase`** / **`MySQLConnector`**: Bulk operations via SQLAlchemy 2.0

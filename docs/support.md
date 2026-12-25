@@ -11,15 +11,17 @@ removal.
 | Backend     | Async | Sync | Install extra    | Contracts                                                              | Notes                                                    |
 |-------------|-------|------|------------------|------------------------------------------------------------------------|----------------------------------------------------------|
 | Local files | Yes   | Yes  | `local`          | `Async/SyncObjectStorage`                                              | Async mode uses `aiofiles`.                              |
-| Amazon S3   | Yes   | Yes  | `s3`             | `Async/SyncObjectStorage`                                              | Async multipart/resume support.                          |
-| Azure Blob Storage | Yes | Yes | `azure`       | `Async/SyncObjectStorage`                                              | Same methods as S3; concurrent block uploads.            |
-| Google Cloud Storage | Yes | Yes | `gcs`       | `Async/SyncObjectStorage`                                              | Same methods as S3. Google's library is synchronous, so async mode uses threads. |
+| Amazon S3   | Yes   | Yes  | `s3`             | `Async/SyncObjectStorage`                                              | The async connector can resume uploads.                  |
+| Azure Blob Storage | Yes | Yes | `azure`       | `Async/SyncObjectStorage`                                              | Same methods as S3; both versions can resume uploads.    |
+| Google Cloud Storage | Yes | Yes | `gcs`       | `Async/SyncObjectStorage`                                              | Same methods as S3; both versions can resume uploads. Google's library is synchronous, so async mode uses threads. |
 | OpenSearch  | Yes   | Yes  | `opensearch`     | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Compatible with Elasticsearch-style APIs.                |
 | Athena (experimental) | Yes | Yes | `s3` / `sync`    | `Async/SyncRecordReader`                                               | Read-only; requires AWS credentials and an output location. |
 | MySQL       | Yes   | Yes  | `mysql` / `sync` | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses SQLAlchemy plus asyncmy or PyMySQL.                 |
 | PostgreSQL  | Yes   | Yes  | `postgres`       | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses asyncpg (async) / psycopg2 (sync); native COPY bulk insert. |
 | SQL Server  | Yes   | Yes  | `sqlserver`      | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Requires an OS ODBC driver.                              |
 | Redis       | Yes   | Yes  | `redis`          | `Async/SyncObjectStorage`                                              | Values, cached lookups, publish/subscribe. Not meant for bulk transfers. |
+
+The `parquet` extra adds [Parquet files](usage.md#parquet-files) to S3, Azure, Google Cloud and local files.
 
 Athena is **experimental**: its unit tests use a fake client, and it is not tested against AWS in CI. All other
 connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.
@@ -60,11 +62,12 @@ services:
 | PostgreSQL | `postgres:16` container                    | 3.11–3.13       | Unicode, COPY bulk insert, NULL handling, streaming |
 | SQL Server | `mssql/server:2022-latest` container      | 3.11–3.13       | ODBC driver installed in CI              |
 | Azure Blob Storage | Azurite (emulator)                | 3.11–3.13       | Every size, failed and cancelled uploads, replaced objects, presigned URLs |
-| Google Cloud Storage | `fake-gcs-server` (emulator)    | 3.11–3.13       | As Azure; presigned URLs are checked offline |
+| Google Cloud Storage | `fake-gcs-server` (emulator), and Google's `storage-testbench` for resume | 3.11–3.13 | As Azure; presigned URLs are checked offline |
 | Redis      | `redis:7` container                       | 3.11–3.13       | Expiry, listing, cached lookups, messages, lost connections |
 | OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.13       | Bulk, scroll pagination, large loads, failure recovery |
+| Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.13       | Reading and rotation; each database is also tested with a changed password |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
-| Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs |
+| Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs, and the Docker Compose example |
 | Athena     | AWS (repository secrets)                  | 3.11            | Opt-in; skips when secrets are absent     |
 
 Integration tests live in `tests/integration/` and are marked `real_integration`.

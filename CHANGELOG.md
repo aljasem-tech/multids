@@ -13,12 +13,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Parquet:** `multids.parquet` reads and writes Parquet files in S3, Azure Blob Storage, Google Cloud Storage and local directories. `ParquetSource` makes them a source for `transfer()`. Install `multids[parquet]`.
 - **Uploads to Azure Blob Storage and Google Cloud Storage can continue after an interruption:** `write_stream()` accepts `checkpoint_path` and `resume`, as for S3.
 - **Changing passwords:** the connection string of the SQL connectors, `password` of the Redis connectors, and `api_key` and `basic_auth` of the OpenSearch connectors accept a function or a provider from `multids.secret_providers`: `AWSSecret`, `VaultSecret`, `FileSecret` and `EnvironmentSecret`. A rotated password is used without creating the connector again.
+- Guides for [performance](https://aljasem-tech.github.io/multids/performance/) and [deployment](https://aljasem-tech.github.io/multids/deployment/), with an example job for Docker Compose and Kubernetes.
 - **Connection pools:** every connector for SQL databases, S3 and Redis accepts `pool_config`, and the SQL connectors report `pool_stats`. `PoolConfig` has the new setting `max_lifetime`, and configuration files accept `pool_max_size` and related settings.
 
 ### Changed
 
 - `SyncPostgreSQLConnector` and `SyncMSSQLConnector` use a pool of up to 10 connections instead of one connection, so threads can share a connector. One thread still uses one connection, except while it reads a stream.
 - `S3Connector` keeps its client and connections open between operations until `close()`. Before, it created a client for each operation.
+- The async PostgreSQL connector needs asyncpg 0.30 or later.
 - `PoolConfig` rejects a `max_size` below 1 and a `min_size` above `max_size`.
 
 ### Fixed

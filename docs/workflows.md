@@ -130,6 +130,58 @@ A damaged checkpoint file raises `ValueError` instead of silently starting again
   PostgreSQL returns Python objects.
 - OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.
 
+## Copy only what has changed
+
+`sync_changes` copies the records that are new or changed since its last run. Run it as often as you like:
+
+```python
+from multids import sync_changes
+
+result = await sync_changes(
+    mysql,
+    postgres,
+    source_target="orders",
+    destination_target="orders",
+    cursor_field="created_at",
+    state_path="orders.state.json",
+)
+print(result.records_copied)
+```
+
+The first run copies everything. The last value of `cursor_field` is saved in `state_path` after each batch, and the next
+run starts there.
+
+- **The field must grow with every change**, like `updated_at` or a version number. Add an index for it.
+- **Not found:** deleted records, and changes that leave the field as it is or empty.
+- **Long transactions:** a record gets its time when it is changed but is visible only after the commit. If transactions
+  can overlap a run, pass `overlap=timedelta(minutes=10)` to copy the last minutes again. Upserts make that harmless.
+- **The source** is a table or an OpenSearch index. It can also be a query with the placeholder `:since`, which needs
+  `initial`: `SELECT * FROM orders WHERE created_at >= :since ORDER BY created_at`.
+
+## Parquet files
+
+`ParquetSource` makes Parquet files in object storage or on disk a source for `transfer`:
+
+```python
+from multids import transfer
+from multids.connectors.local import LocalConnector
+from multids.parquet import ParquetSource, write_parquet
+
+local = LocalConnector()
+await write_parquet(local, [{"id": number, "name": f"name {number}"} for number in range(10, 20)], "events.parquet")
+
+result = await transfer(
+    ParquetSource(local),
+    postgres,
+    source_target="events.parquet",
+    destination_target="events",
+)
+```
+
+For S3, use `ParquetSource(s3, "my-bucket")`. In the other direction, write a query to a file with
+`await write_parquet(s3, postgres.stream_records("SELECT * FROM events"), "my-bucket", "events.parquet")`. See
+[Usage](usage.md#parquet-files) for the types of the columns.
+
 ## Large writes
 
 `write_records`, `bulk_write` and `bulk_insert` read their input in batches, so a generator with millions of records
@@ -146,10 +198,9 @@ The helpers propagate exceptions and `asyncio.CancelledError`; they do not silen
 destination write. A failed stream may leave a partial destination object, while records in batches submitted before the
 failure remain written. Use idempotent destination writes where possible.
 
-For resumable S3 destinations, pass `checkpoint_path` and `resume` through
-`destination_kwargs` in `copy_stream`. The S3 connector owns its checkpoint and multipart cleanup behavior; on failure
-without a checkpoint it aborts the incomplete multipart upload, and with a checkpoint it persists state so a retry
-resumes from the last committed part (committed parts are not re-uploaded).
+For uploads to S3, Azure and Google Cloud that can continue, pass `checkpoint_path` and `resume` through
+`destination_kwargs` in `copy_stream`, and copy the same source again after a failure. Parts that are stored already are
+compared with the source and not sent again. Without a checkpoint, a failed upload to S3 is removed.
 
 Both `copy_stream` and `copy_records` accept an optional `checkpoint` callback that is invoked with the cumulative
 result after each chunk/batch. Use it to persist a resume offset for your own destination:

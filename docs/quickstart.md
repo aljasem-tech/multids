@@ -21,6 +21,7 @@ pip install 'multids[mysql]'          # MySQL (asyncmy + SQLAlchemy)
 pip install 'multids[postgres]'       # PostgreSQL (asyncpg + psycopg2)
 pip install 'multids[sqlserver]'      # SQL Server (requires an ODBC driver)
 pip install 'multids[redis]'          # Redis
+pip install 'multids[parquet]'        # Parquet files, next to a storage extra
 pip install 'multids[all]'            # everything
 ```
 
