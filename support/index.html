@@ -516,6 +516,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../performance/" class="md-nav__link">
         
   
@@ -1102,7 +1130,7 @@ removal.</p>
 <td>Yes</td>
 <td><code>s3</code></td>
 <td><code>Async/SyncObjectStorage</code></td>
-<td>The async connector can resume uploads.</td>
+<td>Both versions can resume uploads.</td>
 </tr>
 <tr>
 <td>Azure Blob Storage</td>
@@ -1180,13 +1208,18 @@ clouds. Try them with your own account before you rely on them.</p>
 and/or <code>write_records</code>. All connectors support <code>async with</code> / <code>with</code> as appropriate and expose idempotent <code>close()</code>
 methods. See <code>docs/api.md</code> for the full contract reference.</p>
 <h2 id="cli">CLI<a class="headerlink" href="#cli" title="Permanent link">&para;</a></h2>
-<p>The built-in CLI deliberately starts with safe local-file operations:</p>
+<p>Run transfers that are described in a file, without Python code. See <a href="../jobs/">Jobs</a>:</p>
+<div class="highlight"><pre><span></span><code>multids<span class="w"> </span>check<span class="w"> </span>jobs.yaml<span class="w">            </span><span class="c1"># test the connections and tables</span>
+multids<span class="w"> </span>run<span class="w"> </span>jobs.yaml<span class="w"> </span>--dry-run<span class="w">    </span><span class="c1"># read and convert, but change nothing</span>
+multids<span class="w"> </span>run<span class="w"> </span>jobs.yaml<span class="w">              </span><span class="c1"># run all jobs, or one: multids run jobs.yaml orders</span>
+</code></pre></div>
+<p>Other commands work with local files:</p>
 <div class="highlight"><pre><span></span><code>multids<span class="w"> </span>ping<span class="w"> </span>--path<span class="w"> </span>./data
 multids<span class="w"> </span>copy<span class="w"> </span>./data/input.jsonl<span class="w"> </span>./out/input.jsonl
 multids<span class="w"> </span>validate<span class="w"> </span>workflow.json
 </code></pre></div>
 <p><code>validate</code> accepts a JSON object with <code>command</code> set to <code>ping</code> or <code>copy</code>. Copy configurations must declare local source
-and destination paths. Remote CLI profiles will be added only after credential handling is designed safely.</p>
+and destination paths.</p>
 <h2 id="integration-tests-and-benchmarks">Integration tests and benchmarks<a class="headerlink" href="#integration-tests-and-benchmarks" title="Permanent link">&para;</a></h2>
 <p>Normal CI runs deterministic unit tests (including contract-conformance tests that verify every connector against the
 capability protocols), documentation-example validation, and formatting/lint checks.</p>

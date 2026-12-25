@@ -712,6 +712,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../performance/" class="md-nav__link">
         
   
@@ -1695,7 +1723,8 @@ so a rotated password is used without a restart:</p>
 </tbody>
 </table>
 <p>S3, Athena, Azure and Google Cloud use the credential systems of their own libraries, which renew credentials themselves.</p>
-<p>In a configuration file, write the provider as a mapping:</p>
+<p>In a configuration file, or a <a href="../jobs/">file with jobs</a>, write the provider as a mapping. It belongs to <code>dsn</code>, or to <code>url</code> for
+MySQL:</p>
 <div class="highlight"><pre><span></span><code><span class="nt">connectors</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">orders</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgres</span>

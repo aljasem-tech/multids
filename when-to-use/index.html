@@ -596,6 +596,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../performance/" class="md-nav__link">
         
   
@@ -1069,7 +1097,8 @@ decide whether it fits your task.</p>
 </table>
 <h2 id="what-to-know-before-you-start">What to know before you start<a class="headerlink" href="#what-to-know-before-you-start" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Tables are not created for you.</strong> The destination table must exist. OpenSearch creates an index on the first write.</li>
+<li><strong>Only simple tables are created for you.</strong> <code>create_table=True</code> copies columns, types and the primary key, but no
+  indexes, foreign keys or defaults. OpenSearch creates an index on the first write.</li>
 <li><strong>Deleted rows need a second step.</strong> <code>transfer</code> and <code>sync_changes</code> copy rows. <code>sync_deletions</code> removes the others, but
   reads all keys of both sides. For very large tables or deletions within seconds, use change data capture.</li>
 <li><strong>SQL is not translated.</strong> Queries and placeholders work the same way on every connector, but the SQL itself must suit

@@ -516,6 +516,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../performance/" class="md-nav__link">
         
   
@@ -1063,9 +1091,10 @@
 <a href="https://github.com/aljasem-tech/multids/tree/main/examples/deployment"><code>examples/deployment</code></a>. CI runs the Compose
 example; the Kubernetes file is only checked for syntax.</p>
 <h2 id="the-job">The job<a class="headerlink" href="#the-job" title="Permanent link">&para;</a></h2>
-<p><a href="https://github.com/aljasem-tech/multids/blob/main/examples/deployment/sync_orders.py"><code>sync_orders.py</code></a> copies new and
-changed rows with <a href="../workflows/#copy-only-what-has-changed"><code>sync_changes()</code></a> and then ends. Three points make it safe
-to run on a schedule:</p>
+<p><a href="https://github.com/aljasem-tech/multids/blob/main/examples/deployment/jobs.yaml"><code>jobs.yaml</code></a> names two databases and a
+job that copies new and changed rows with <a href="../workflows/#copy-only-what-has-changed"><code>sync_changes</code></a>. <code>multids run
+jobs.yaml</code> runs it and ends. No Python code is needed. All options are described in <a href="../jobs/">Jobs</a>.</p>
+<p>Three points make it safe to run on a schedule:</p>
 <ul>
 <li><strong>State:</strong> the position is saved in a file after each batch. Keep that file on a volume that survives the container.
   If it is lost, the next run copies the whole table again, which is slow but does no harm.</li>
@@ -1078,9 +1107,10 @@ to run on a schedule:</p>
 <span class="nb">echo</span><span class="w"> </span><span class="s1">'first password'</span><span class="w"> </span>&gt;<span class="w"> </span>mysql_password.txt
 <span class="nb">echo</span><span class="w"> </span><span class="s1">'second password'</span><span class="w"> </span>&gt;<span class="w"> </span>postgres_password.txt
 docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d<span class="w"> </span>--wait<span class="w"> </span>mysql<span class="w"> </span>postgres
+docker<span class="w"> </span>compose<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>sync<span class="w"> </span>check<span class="w"> </span>jobs.yaml
 docker<span class="w"> </span>compose<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>sync
 </code></pre></div>
-<p>Run the last command from cron or a systemd timer. Do not commit the password files.</p>
+<p>The second-last command tests the connections and tables. Run the last one from cron or a systemd timer. Do not commit the password files.</p>
 <h2 id="kubernetes">Kubernetes<a class="headerlink" href="#kubernetes" title="Permanent link">&para;</a></h2>
 <p>Build the image, set its name in
 <a href="https://github.com/aljasem-tech/multids/blob/main/examples/deployment/kubernetes.yaml"><code>kubernetes.yaml</code></a>, create the
@@ -1089,7 +1119,8 @@ secret, and apply the file:</p>
 <span class="w">  </span>--from-file<span class="o">=</span><span class="nv">mysql_password</span><span class="o">=</span>mysql_password.txt<span class="w"> </span>--from-file<span class="o">=</span><span class="nv">postgres_password</span><span class="o">=</span>postgres_password.txt
 kubectl<span class="w"> </span>apply<span class="w"> </span>-f<span class="w"> </span>kubernetes.yaml
 </code></pre></div>
-<p><code>concurrencyPolicy: Forbid</code> prevents two runs at the same time.</p>
+<p><code>concurrencyPolicy: Forbid</code> prevents two runs at the same time. A run that fails is tried again, unless <code>jobs.yaml</code> itself
+is wrong (exit code 2).</p>
 <h2 id="a-service-instead-of-a-job">A service instead of a job<a class="headerlink" href="#a-service-instead-of-a-job" title="Permanent link">&para;</a></h2>
 <p>A program that runs all the time should report its health. <code>multids.health</code> builds the answers for <code>/healthz</code> and
 <code>/ready</code>; see <a href="../observability/">Reliability &amp; Observability</a>. Create the connectors once at the start, share them, and

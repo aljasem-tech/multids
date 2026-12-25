@@ -18,7 +18,7 @@
         <link rel="prev" href="../recipes/">
       
       
-        <link rel="next" href="../performance/">
+        <link rel="next" href="../jobs/">
       
       
         
@@ -626,6 +626,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#create-the-destination-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create the destination table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-only-what-has-changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -684,6 +695,34 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1140,6 +1179,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#create-the-destination-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create the destination table
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-only-what-has-changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1321,6 +1371,47 @@ types, writes in batches, and saves its position after each batch.</p>
   PostgreSQL returns Python objects.</li>
 <li>OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.</li>
 </ul>
+<h2 id="create-the-destination-table">Create the destination table<a class="headerlink" href="#create-the-destination-table" title="Permanent link">&para;</a></h2>
+<p>With <code>create_table=True</code>, <code>transfer</code> and <code>sync_changes</code> create the destination table if it does not exist. The source must
+be the name of a table, and both sides PostgreSQL, MySQL or SQL Server:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+    <span class="n">mysql</span><span class="p">,</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">create_table</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>To see the statement first, or to create the table separately, call <code>create_table</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_table</span>
+
+<span class="n">preview</span> <span class="o">=</span> <span class="k">await</span> <span class="n">create_table</span><span class="p">(</span>
+    <span class="n">mysql</span><span class="p">,</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">column_types</span><span class="o">=</span><span class="p">{</span><span class="s2">"total"</span><span class="p">:</span> <span class="s2">"NUMERIC(12, 2)"</span><span class="p">},</span>
+    <span class="n">dry_run</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">preview</span><span class="o">.</span><span class="n">sql</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><strong>An existing table is never changed or dropped</strong>, even if its columns differ.</li>
+<li><strong>Copied:</strong> the names and types of the columns, which of them can be empty, and the primary key. <strong>Not copied:</strong> indexes,
+  foreign keys, defaults, checks and generated values. Add what you need before you use the table.</li>
+<li><strong>Every type can hold the values of the source.</strong> Some are therefore larger: <code>INT UNSIGNED</code> of MySQL becomes <code>BIGINT</code>,
+  and text columns get twice the length in SQL Server, which counts an emoji as two characters.</li>
+<li><strong>If no type is certain, <code>ValueError</code> names the column</strong>, for example for arrays, or for a <code>NUMERIC</code> without precision that
+  goes to MySQL. Choose the type with <code>column_types</code>.</li>
+<li><strong>Text in the primary key</strong> is compared exactly in MySQL and SQL Server, so <code>a</code> and <code>A</code> stay two records. It holds up to
+  768 characters in MySQL and 450 in SQL Server, or 255 and 450 if the source has no limit. Longer values raise an error.</li>
+<li><code>primary_key=["order_no"]</code> sets another key, for example if the source has none. An upsert needs one.</li>
+</ul>
+<p>In <code>transfer</code> and <code>sync_changes</code>, set these options with a dictionary:
+<code>create_table={"primary_key": ["order_no"], "column_types": {"total": "NUMERIC(12, 2)"}}</code>.</p>
 <h2 id="copy-only-what-has-changed">Copy only what has changed<a class="headerlink" href="#copy-only-what-has-changed" title="Permanent link">&para;</a></h2>
 <p><code>sync_changes</code> copies the records that are new or changed since its last run. Run it as often as you like:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">sync_changes</span>

@@ -516,6 +516,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../jobs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Jobs Without Code
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../performance/" class="md-nav__link">
         
   
@@ -772,6 +800,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-18-to-19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.8 to 1.9
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-17-to-18" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1017,6 +1056,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-18-to-19" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.8 to 1.9
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-17-to-18" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1127,6 +1177,25 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-18-to-19">From 1.8 to 1.9<a class="headerlink" href="#from-18-to-19" title="Permanent link">&para;</a></h2>
+<p><strong>If you wrote times with an offset other than UTC to SQL Server, check them.</strong> Earlier versions dropped the offset, so
+<code>10:30+02:00</code> was stored as 10:30 UTC. Times in UTC or without an offset are not affected.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SQL Server, times with an offset</td>
+<td>They are converted to UTC, as <code>transfer()</code> already did for <code>DATETIME2</code>. This also applies to parameters of queries.</td>
+<td>If you relied on the local time in a <code>DATETIME</code> or <code>DATETIME2</code> column, remove the offset first: <code>value.replace(tzinfo=None)</code>.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="from-17-to-18">From 1.7 to 1.8<a class="headerlink" href="#from-17-to-18" title="Permanent link">&para;</a></h2>
 <p><strong>If you copied data out of OpenSearch with an earlier version, compare the number of records with the
 source</strong>, and copy again if some are missing.</p>
