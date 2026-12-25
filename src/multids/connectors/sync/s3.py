@@ -22,6 +22,7 @@ from ...error_mapping import map_botocore_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, SyncReadable, SyncWritable
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
+from ...schema import object_name
 from ...telemetry import Telemetry
 
 _BACKEND = "s3"
@@ -469,14 +470,17 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         return WriteResult(bytes_written=len(data))
 
     def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Write multiple records as S3 objects under ``target`` prefix."""
+        """Write each record as one S3 object, named by its ``key`` or ``id``, under the prefix ``target``.
+
+        A record without either raises ``ValueError``.
+        """
         bucket = kwargs.pop("bucket", None)
         if not bucket:
             raise ValueError("bucket is required for SyncS3Connector.bulk_write")
         prefix = target.rstrip("/") + "/" if target else ""
         count = 0
         for record in records:
-            key = prefix + str(record.get("key", record.get("id", count)))
+            key = prefix + object_name(record)
             data = record.get("data", record)
             if isinstance(data, str):
                 data = data.encode("utf-8")
@@ -497,6 +501,8 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
 
         Kwargs
         ------
+        bucket : str
+            Required.
         upsert_mode : str
             ``"insert_or_update"`` or ``"replace"`` (both overwrite by key).
             ``"ignore"`` is not supported server-side and raises ``ValueError``.
@@ -509,6 +515,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         upsert_mode = kwargs.pop("upsert_mode", "insert_or_update")
         conflict_columns = kwargs.pop("conflict_columns", None)
         conflict_resolution = kwargs.pop("conflict_resolution", "latest_wins")
+        bucket = kwargs.pop("bucket", None)
         if kwargs:
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
@@ -520,7 +527,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             raise ValueError("S3 does not support conflict_resolution 'skip'")
         if conflict_columns:
             raise ValueError("S3 does not support conflict_columns (uses object key)")
-        return self.bulk_write(target, records, **kwargs)
+        return self.bulk_write(target, records, bucket=bucket)
 
     def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
         """Object storage has no fixed schema; return an empty schema description."""

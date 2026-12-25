@@ -248,3 +248,21 @@ async def test_s3_batch_delete_and_presigned_url():
     finally:
         await connector.close()
         sync.close()
+
+
+async def test_s3_bulk_write_names_objects_by_id():
+    cfg = _config()
+    if cfg is None:
+        pytest.skip("S3 integration environment not configured")
+
+    bucket, prefix = cfg["bucket"], f"multids-it/{uuid.uuid4()}-bulk"
+    async with _connector(cfg) as connector:
+        try:
+            await connector.bulk_write(prefix, [{"id": 1, "n": "a"}, {"id": 2, "n": "b"}], bucket=bucket)
+            await connector.upsert(prefix, [{"id": 2, "n": "c"}, {"id": 3, "n": "d"}], bucket=bucket)
+            with pytest.raises(ValueError):
+                await connector.bulk_write(prefix, [{"n": "no name"}], bucket=bucket)
+            stored = [await connector.read_json(bucket, key) async for key in connector.list_keys(bucket, prefix)]
+            assert stored == [{"id": 1, "n": "a"}, {"id": 2, "n": "c"}, {"id": 3, "n": "d"}]
+        finally:
+            await connector.delete_objects(bucket, connector.list_keys(bucket, prefix))

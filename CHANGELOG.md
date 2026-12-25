@@ -18,9 +18,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - S3 and Athena no longer retry requests that the service rejected, such as a missing object. They now fail at once.
 - S3 and Athena raise `ConnectorConnectionError` for throttling and server errors, instead of `ConnectorOperationError`.
+- S3 `bulk_write()` raises `ValueError` for a record without a `key` or `id`.
 
 ### Fixed
 
+- **S3 `bulk_write()` could overwrite objects:** records without a `key` or `id` were numbered from zero in every call, so each batch of a `transfer()` replaced the objects of the batch before.
+- S3 `upsert()` accepts `bucket`. Before, every call failed.
 - **Sync S3 `write_stream()` could store an incomplete object:** after an error in the middle of an upload, the retry sent only the rest of the stream. It is no longer retried.
 - Sync S3 `read_json()` raises the errors of `multids.errors`, and is retried after a connection error.
 
