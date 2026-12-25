@@ -21,6 +21,7 @@ from ..contracts import (
 )
 from ..errors import ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector, Readable, Writable
+from ..schema import object_from_record
 
 
 class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
@@ -101,24 +102,20 @@ class LocalConnector(AsyncConnectorContext, Connector, Readable, Writable):
         return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
 
     async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Write multiple records as files under ``target`` directory."""
+        """Write each record as one file, named by its ``key`` or ``id``, in the directory ``target``.
+
+        A record without either raises ``ValueError``.
+        """
         count = 0
         for record in records:
-            key = str(record.get("key", record.get("id", count)))
-            data = record.get("data", record)
-            if isinstance(data, bytes):
-                await self.write_bytes(data, key)
-            elif isinstance(data, str):
-                await self.write_bytes(data.encode("utf-8"), key)
-            else:
-                payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-                await self.write_bytes(payload, key)
+            path, data = object_from_record(target, record)
+            await self.write_bytes(data, path)
             count += 1
         return BulkWriteResult(items_written=count)
 
     async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
-        """Delete the object identified by ``id`` under ``target``."""
-        await self.delete_object(id)
+        """Delete the file ``id`` in the directory ``target``."""
+        await self.delete_object(f"{target.rstrip('/')}/{id}" if target else id)
         return WriteResult(items_written=1)
 
     async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:

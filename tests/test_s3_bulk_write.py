@@ -1,5 +1,7 @@
+import datetime
 import inspect
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -68,3 +70,10 @@ async def test_batches_of_a_transfer_do_not_replace_each_other(setup):
     source = SimpleNamespace(read=lambda target: [{"name": i} for i in range(10)])
     with pytest.raises(ValueError):
         await transfer(source, connector, source_target="t", destination_target="p", **options)
+
+
+async def test_values_of_a_database_are_stored(setup):
+    connector, objects = setup
+    record = {"id": 1, "price": Decimal("1.5"), "day": datetime.date(2026, 1, 2), "data": "a"}
+    await _get(connector.bulk_write("p", [record], bucket="b"))
+    assert json.loads(objects["b", "p/1"]) == {"id": 1, "price": 1.5, "day": "2026-01-02", "data": "a"}

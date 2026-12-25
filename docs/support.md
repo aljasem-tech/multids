@@ -24,6 +24,9 @@ removal.
 Athena is **experimental**: its unit tests use a fake client, and it is not tested against AWS in CI. All other
 connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.
 
+The Azure Blob Storage and Google Cloud Storage connectors have only been tested against emulators, not against the real
+clouds. Try them with your own account before you rely on them.
+
 Every connector conforms to the capability protocols in `multids.contracts`: object-storage connectors implement
 `read_object`, `write_object`, `list_object_page`, and `delete_object_ref`; record connectors implement `stream_records`
 and/or `write_records`. All connectors support `async with` / `with` as appropriate and expose idempotent `close()`

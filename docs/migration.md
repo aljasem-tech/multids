@@ -11,7 +11,9 @@ No API was removed.
 |------|--------------|------------|
 | S3 and Athena retries | Rejected requests, such as a missing object or denied access, fail at once. Before, they were sent four times. Throttling and server errors are still retried. | Nothing, unless you relied on retries to wait until an object exists. |
 | S3 and Athena error types | Throttling and server errors raise `ConnectorConnectionError` instead of `ConnectorOperationError`. | Check code that catches `ConnectorOperationError` for them. |
-| S3 `bulk_write()` | A record without a `key` or `id` raises `ValueError`. Before, it was named by its position in the call, so later calls replaced the objects of earlier ones. | Add a `key` or `id` to each record, for example with `transform`. |
+| S3 and local `bulk_write()` | A record without a `key` or `id` raises `ValueError`. Before, it was named by its position in the call, so later calls replaced the objects of earlier ones. | Add a `key` or `id` to each record, for example with `transform`. |
+| Local `bulk_write()`, `upsert()` and `delete()` | They use the directory `target`. Before, files were written to the base directory. | Look for the files in `target`, or pass `""` to keep them in the base directory. |
+| `bulk_write()` records with `data` | Only records with nothing but `key`, `id` and `data` store `data` itself. Others are stored completely, as JSON; before, the other fields were lost. | Remove the other fields if you want only `data`. |
 | Sync S3 `write_stream()` | It is no longer repeated after an error, because the stream is already used up. | Catch the error and call it again with a new stream. |
 
 ## From 1.4 to 1.5

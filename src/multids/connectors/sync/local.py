@@ -13,6 +13,7 @@ from ...contracts import (
     check_conflict_resolution,
 )
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncReadable, SyncWritable
+from ...schema import object_from_record
 
 
 class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWritable):
@@ -161,24 +162,20 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
         return WriteResult(bytes_written=len(data) if isinstance(data, (bytes, str)) else 0)
 
     def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Write multiple records as files under ``target`` directory."""
+        """Write each record as one file, named by its ``key`` or ``id``, in the directory ``target``.
+
+        A record without either raises ``ValueError``.
+        """
         count = 0
         for record in records:
-            key = str(record.get("key", record.get("id", count)))
-            data = record.get("data", record)
-            if isinstance(data, bytes):
-                self.write_bytes(data, key)
-            elif isinstance(data, str):
-                self.write_bytes(data.encode("utf-8"), key)
-            else:
-                payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-                self.write_bytes(payload, key)
+            path, data = object_from_record(target, record)
+            self.write_bytes(data, path)
             count += 1
         return BulkWriteResult(items_written=count)
 
     def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
-        """Delete the object identified by ``id`` under ``target``."""
-        self.delete_object(id)
+        """Delete the file ``id`` in the directory ``target``."""
+        self.delete_object(f"{target.rstrip('/')}/{id}" if target else id)
         return WriteResult(items_written=1)
 
     def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:

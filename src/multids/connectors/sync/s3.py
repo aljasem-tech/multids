@@ -22,7 +22,7 @@ from ...error_mapping import map_botocore_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, SyncReadable, SyncWritable
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
-from ...schema import object_name
+from ...schema import object_from_record
 from ...telemetry import Telemetry
 
 _BACKEND = "s3"
@@ -477,15 +477,9 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         bucket = kwargs.pop("bucket", None)
         if not bucket:
             raise ValueError("bucket is required for SyncS3Connector.bulk_write")
-        prefix = target.rstrip("/") + "/" if target else ""
         count = 0
         for record in records:
-            key = prefix + object_name(record)
-            data = record.get("data", record)
-            if isinstance(data, str):
-                data = data.encode("utf-8")
-            elif not isinstance(data, bytes):
-                data = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            key, data = object_from_record(target, record)
             self.write_bytes(data, bucket, key)
             count += 1
         return BulkWriteResult(items_written=count)
