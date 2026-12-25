@@ -158,3 +158,15 @@ def test_datetimeoffset_is_decoded():
     zone = timezone(-timedelta(hours=3, minutes=30))
     assert read_datetimeoffset(data) == datetime(2024, 7, 1, 10, 30, 5, 123456, zone)
     assert read_datetimeoffset(None) is None
+
+
+def test_times_with_an_offset_are_sent_in_utc():
+    from datetime import datetime, timedelta, timezone
+
+    from multids.schema import to_mssql_param, to_mssql_value
+
+    local = datetime(2024, 7, 1, 10, 30, tzinfo=timezone(timedelta(hours=2)))
+    naive = datetime(2024, 7, 1, 10, 30)
+    for convert in (to_mssql_param, to_mssql_value):
+        assert convert(local) == datetime(2024, 7, 1, 8, 30)
+        assert convert(naive) is naive

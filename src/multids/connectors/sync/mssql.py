@@ -21,7 +21,7 @@ from ...schema import (
     split_bulk_insert_args,
     split_table_name,
     to_mssql_param,
-    to_sql_param,
+    to_mssql_value,
 )
 from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
@@ -320,8 +320,8 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                             placeholders = ",".join("?" for _ in columns)
                             names = ",".join(map(self._quote_identifier, columns))
                             sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
-                            # fast_executemany keeps the fractions of time values, so to_sql_param is enough.
-                            cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
+                            # fast_executemany keeps the fractions of time values, so to_mssql_value is enough.
+                            cursor.executemany(sql, [tuple(to_mssql_value(value) for value in row) for row in rows])
                         written += len(batch)
                     conn.commit()
                     return written
@@ -420,7 +420,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                         insert_only=upsert_mode == "ignore",
                         keep_existing=conflict_resolution == "skip",
                         quote=self._quote_identifier,
-                        convert=to_sql_param,
+                        convert=to_mssql_value,
                     )
                     written = _run_steps(cursor, steps)
                     conn.commit()

@@ -5,7 +5,12 @@ What to check when you upgrade `multids`. Find your current version and read eve
 
 ## From 1.8 to 1.9
 
-Nothing has to be changed.
+**If you wrote times with an offset other than UTC to SQL Server, check them.** Earlier versions dropped the offset, so
+`10:30+02:00` was stored as 10:30 UTC. Times in UTC or without an offset are not affected.
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| SQL Server, times with an offset | They are converted to UTC, as `transfer()` already did for `DATETIME2`. This also applies to parameters of queries. | If you relied on the local time in a `DATETIME` or `DATETIME2` column, remove the offset first: `value.replace(tzinfo=None)`. |
 
 ## From 1.7 to 1.8
 

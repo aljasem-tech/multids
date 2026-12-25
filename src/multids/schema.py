@@ -684,13 +684,24 @@ def to_sql_params(record: Mapping[str, Any]) -> Mapping[str, Any]:
     return {name: to_sql_param(value) for name, value in record.items()}
 
 
-def to_mssql_param(value: Any) -> Any:
+def to_mssql_value(value: Any) -> Any:
     """Like :func:`to_sql_param`, for SQL Server.
 
-    pyodbc drops the fractional seconds of ``time`` parameters, so they are sent
-    as text. SQL Server converts the text exactly.
+    pyodbc drops the offset of times such as ``10:30+02:00``, which would then
+    mean another moment. They are therefore sent in UTC.
     """
-    return value.isoformat() if isinstance(value, time) else to_sql_param(value)
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return to_sql_param(value)
+
+
+def to_mssql_param(value: Any) -> Any:
+    """Like :func:`to_mssql_value`, for statements that are not sent in blocks.
+
+    pyodbc then drops the fractional seconds of ``time`` parameters, so they are
+    sent as text. SQL Server converts the text exactly.
+    """
+    return value.isoformat() if isinstance(value, time) else to_mssql_value(value)
 
 
 # ---------------------------------------------------------------------------

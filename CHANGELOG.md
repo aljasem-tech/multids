@@ -23,6 +23,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - MySQL queries with a colon inside a string, a quoted name or a comment, such as `'x :name'`, failed because it was taken for a placeholder.
+- **SQL Server stored times with an offset wrongly:** the offset was dropped, so `10:30+02:00` was stored as 10:30 UTC. Such times are now converted to UTC. Times in UTC or without an offset were stored correctly. **If you wrote other times with an offset to SQL Server, check them.**
 - SQL Server columns of the type `DATETIMEOFFSET` could not be read.
 - Records could not be written to MySQL columns with names such as `unit price`.
 

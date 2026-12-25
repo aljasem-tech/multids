@@ -37,7 +37,7 @@ from ..schema import (
     split_bulk_insert_args,
     split_table_name,
     to_mssql_param,
-    to_sql_param,
+    to_mssql_value,
 )
 from ..sql_params import QMARK, bind_params
 from ..telemetry import Telemetry
@@ -81,7 +81,7 @@ def _enable_fast_executemany(cursor: Any) -> Callable[[Any], Any]:
         cursor._impl.fast_executemany = True
     except AttributeError:
         return to_mssql_param
-    return to_sql_param
+    return to_mssql_value
 
 
 @asynccontextmanager
