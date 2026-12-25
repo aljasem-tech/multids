@@ -97,3 +97,19 @@ async def test_bulk_insert_batches():
     assert cur.executemany_calls, "executemany was not called"
     total = sum(len(batch) for (_, batch) in cur.executemany_calls)
     assert total == 25
+
+
+@pytest.mark.asyncio
+async def test_write_records_groups_records_by_their_fields():
+    cur = DummyCursor()
+    m = MSSQLConnector()
+    m._pool = DummyPool(cur)
+
+    result = await m.write_records("tbl", [{"id": 1, "a": "x"}, {"a": "y", "id": 2}, {"id": 3, "b": "z"}, {"id": 4}])
+
+    assert result.items_written == 4
+    assert cur.executemany_calls == [
+        ("INSERT INTO tbl (id,a) VALUES (?,?)", [(1, "x"), (2, "y")]),
+        ("INSERT INTO tbl (id,b) VALUES (?,?)", [(3, "z")]),
+        ("INSERT INTO tbl (id) VALUES (?)", [(4,)]),
+    ]

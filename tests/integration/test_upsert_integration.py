@@ -1,4 +1,4 @@
-"""Opt-in upsert and schema discovery coverage for the SQL connectors against real databases.
+"""Opt-in upsert, bulk insert and schema discovery coverage for the SQL connectors against real databases.
 
 Each backend runs when its connection variable is set and is skipped otherwise:
 ``MULTIDS_POSTGRES_URL``, ``MULTIDS_MYSQL_URL`` and ``MULTIDS_MSSQL_DSN``. See the
@@ -27,7 +27,7 @@ def _connect(backend: str) -> Any:
     variable = {"postgres": "MULTIDS_POSTGRES_URL", "mysql": "MULTIDS_MYSQL_URL", "mssql": "MULTIDS_MSSQL_DSN"}[name]
     address = os.environ.get(variable)
     if not address:
-        pytest.skip(f"Set {variable} to run {name} upsert integration tests")
+        pytest.skip(f"Set {variable} to run {name} write integration tests")
 
     if backend == "postgres-async":
         from multids.connectors.postgres import PostgreSQLConnector
@@ -71,6 +71,10 @@ class Table:
 
     async def upsert(self, records: list[dict[str, Any]], **kwargs: Any) -> int:
         result = await _resolve(self.connector.upsert(self.name, records, **kwargs))
+        return result.items_written
+
+    async def insert(self, records: list[dict[str, Any]], **kwargs: Any) -> int:
+        result = await _resolve(self.connector.write_records(self.name, records, **kwargs))
         return result.items_written
 
     async def rows(self, columns: str = "id, name, qty") -> list[tuple[Any, ...]]:
@@ -273,5 +277,69 @@ async def test_upsert_failure_raises_connector_error_and_writes_nothing(backend)
             await table.upsert([{"id": 1, "name": "valid"}, {"id": 2, "name": None}])
 
         assert await table.rows("id, name") == []
+    finally:
+        await table.drop()
+
+
+@all_backends
+@pytest.mark.parametrize("batch_size", [2, 1000])
+async def test_insert_writes_only_the_fields_each_record_contains(backend, batch_size):
+    table = Table(_connect(backend))
+    try:
+        await table.create("id INT PRIMARY KEY, name VARCHAR(50) NULL, qty INT DEFAULT 7")
+
+        written = await table.insert(
+            [
+                {"id": 1, "name": "one"},
+                {"id": 2, "name": "two", "qty": 20},
+                {"qty": None, "id": 3, "name": "three"},
+                {"id": 4},
+                {"id": 5, "qty": 50},
+            ],
+            batch_size=batch_size,
+        )
+
+        assert await table.rows() == [
+            (1, "one", 7),
+            (2, "two", 20),
+            (3, "three", None),
+            (4, None, 7),
+            (5, None, 50),
+        ]
+        assert written == 5
+    finally:
+        await table.drop()
+
+
+@all_backends
+async def test_insert_with_mixed_fields_writes_nothing_when_one_fails(backend):
+    table = Table(_connect(backend))
+    try:
+        await table.create(ITEM_COLUMNS)
+
+        with pytest.raises(ConnectorError):
+            await table.insert([{"id": 1, "name": "valid"}, {"id": 1, "qty": 2}], batch_size=1)
+
+        assert await table.rows() == []
+
+        assert await table.insert([{"id": 1, "name": "valid"}]) == 1
+        assert await table.rows() == [(1, "valid", None)]
+    finally:
+        await table.drop()
+
+
+@pytest.mark.parametrize("backend", [b for b in BACKENDS if b.startswith("postgres")])
+async def test_copy_with_explicit_columns_writes_null_for_missing_fields(backend):
+    table = Table(_connect(backend))
+    try:
+        await table.create("id INT PRIMARY KEY, name VARCHAR(50) NULL, qty INT DEFAULT 7")
+
+        await _resolve(
+            table.connector.copy_records_to_table(
+                table.name, [{"id": 1, "name": "one"}, {"id": 2, "qty": 2}], columns=["id", "qty"]
+            )
+        )
+
+        assert await table.rows() == [(1, None, None), (2, None, 2)]
     finally:
         await table.drop()

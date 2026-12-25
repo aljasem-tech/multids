@@ -211,19 +211,25 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
         Note: For very large bulk loads consider using bcp / BULK INSERT or SSIS outside of Python.
         """
+        await self._insert_groups(table, [(columns, rows)], batch_size)
+
+    async def _insert_groups(
+        self, table: str, groups: Sequence[tuple[Sequence[str], Sequence[Sequence[Any]]]], batch_size: int
+    ) -> None:
+        """Insert ``(columns, rows)`` groups in a single transaction."""
         if self._pool is None:
             await self.connect_pool()
-        placeholders = ",".join(["?" for _ in columns])
-        cols = ",".join(columns)
-        sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
 
         async def run() -> None:
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
-                        for i in range(0, len(rows), batch_size):
-                            batch = rows[i : i + batch_size]
-                            await cur.executemany(sql, batch)
+                        for columns, rows in groups:
+                            placeholders = ",".join(["?" for _ in columns])
+                            cols = ",".join(columns)
+                            sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
+                            for i in range(0, len(rows), batch_size):
+                                await cur.executemany(sql, rows[i : i + batch_size])
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:
@@ -245,12 +251,15 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
     async def write_records(
         self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
     ) -> BulkWriteResult:
+        """Insert mapping records, writing each one with only the fields it contains."""
         rows = [dict(record) for record in records]
         if not rows:
             return BulkWriteResult(items_written=0)
-        columns = list(rows[0])
-        values = [tuple(row[column] for column in columns) for row in rows]
-        await self.bulk_insert(target, columns, values, batch_size=batch_size)
+        groups = [
+            (columns, [tuple(row[column] for column in columns) for row in group])
+            for columns, group in group_by_columns(rows)
+        ]
+        await self._insert_groups(target, groups, batch_size)
         return BulkWriteResult(items_written=len(rows))
 
     async def read(self, target: str, /, **params: Any) -> Any:

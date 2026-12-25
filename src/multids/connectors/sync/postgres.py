@@ -33,6 +33,24 @@ def _affected_rows(rowcount: int) -> int:
     return int(rowcount)
 
 
+def _copy_buffer(columns: list[str], records: Iterable[Mapping[str, Any]]) -> io.StringIO:
+    """Format records for COPY: tab-separated, ``\\N`` for NULL, special characters escaped."""
+    buffer = io.StringIO()
+    for record in records:
+        values = []
+        for column in columns:
+            value = record.get(column)
+            if value is None:
+                values.append("\\N")
+            else:
+                s = str(value)
+                s = s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
+                values.append(s)
+        buffer.write("\t".join(values) + "\n")
+    buffer.seek(0)
+    return buffer
+
+
 class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
     """Synchronous PostgreSQL connector using psycopg2 directly.
 
@@ -168,6 +186,11 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         """Bulk-insert records using PostgreSQL's native COPY protocol.
 
         This is the fastest way to load large datasets into PostgreSQL.
+
+        With ``columns``, every record is written with those columns and missing
+        fields become ``NULL``. Without it, each record is written with only the
+        fields it contains, using one COPY per run of records with the same
+        fields. All records are written in a single transaction.
         """
 
         def run() -> int:
@@ -175,31 +198,17 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             if not records_list:
                 return 0
 
-            cols = columns or list(records_list[0].keys())
-
-            # Format rows for COPY: tab-separated, \N for NULL, escape backslash.
-            buffer = io.StringIO()
-            for r in records_list:
-                values = []
-                for col in cols:
-                    val = r.get(col)
-                    if val is None:
-                        values.append("\\N")
-                    else:
-                        s = str(val)
-                        s = s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
-                        values.append(s)
-                buffer.write("\t".join(values) + "\n")
-            buffer.seek(0)
+            groups = [(columns, records_list)] if columns else group_by_columns(records_list)
 
             try:
                 conn = self._get_conn()
-                col_list = ", ".join(cols)
                 with conn.cursor() as cur:
-                    cur.copy_expert(
-                        f"COPY {table} ({col_list}) FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL '\\N')",
-                        buffer,
-                    )
+                    for cols, group in groups:
+                        col_list = ", ".join(cols)
+                        cur.copy_expert(
+                            f"COPY {table} ({col_list}) FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL '\\N')",
+                            _copy_buffer(cols, group),
+                        )
                 conn.commit()
                 return len(records_list)
             except ConnectorDependencyError:

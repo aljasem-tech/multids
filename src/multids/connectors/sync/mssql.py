@@ -176,12 +176,14 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         """
         Bulk insert rows using executemany.
         """
+        self._insert_groups(table, [(columns, rows)], batch_size)
+
+    def _insert_groups(
+        self, table: str, groups: Sequence[tuple[Sequence[str], Sequence[Sequence[Any]]]], batch_size: int
+    ) -> None:
+        """Insert ``(columns, rows)`` groups in a single transaction."""
         if self._conn is None:
             self.connect()
-
-        placeholders = ",".join(["?" for _ in columns])
-        cols = ",".join(columns)
-        sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
 
         def run() -> None:
             try:
@@ -194,13 +196,18 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                 except Exception:
                     pass
 
-                for i in range(0, len(rows), batch_size):
-                    batch = rows[i : i + batch_size]
-                    cursor.executemany(sql, batch)
-                    self._conn.commit()
+                for columns, rows in groups:
+                    placeholders = ",".join(["?" for _ in columns])
+                    cols = ",".join(columns)
+                    sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
+                    for i in range(0, len(rows), batch_size):
+                        cursor.executemany(sql, rows[i : i + batch_size])
+                self._conn.commit()
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
+                if self._conn is not None:
+                    self._conn.rollback()
                 raise map_pyodbc_error(exc, operation="mssql.bulk_insert") from exc
 
         # Bulk inserts are not idempotent; do not retry (would duplicate rows).
@@ -217,12 +224,15 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
     def write_records(
         self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
     ) -> BulkWriteResult:
+        """Insert mapping records, writing each one with only the fields it contains."""
         rows = [dict(record) for record in records]
         if not rows:
             return BulkWriteResult(items_written=0)
-        columns = list(rows[0])
-        values = [tuple(row[column] for column in columns) for row in rows]
-        self.bulk_insert(target, columns, values, batch_size=batch_size)
+        groups = [
+            (columns, [tuple(row[column] for column in columns) for row in group])
+            for columns, group in group_by_columns(rows)
+        ]
+        self._insert_groups(target, groups, batch_size)
         return BulkWriteResult(items_written=len(rows))
 
     def read(self, target: str, /, **params: Any) -> Any:

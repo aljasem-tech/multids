@@ -1,8 +1,11 @@
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from multids.connectors.sync.athena import SyncAthenaConnector
 from multids.connectors.sync.mssql import SyncMSSQLConnector
 from multids.connectors.sync.sql import SyncMySQLConnector, SyncSQLConnectorBase
+from multids.errors import ConnectorError
 
 # --- Athena Tests ---
 
@@ -131,3 +134,33 @@ def test_mssql_bulk_insert(mock_pyodbc):
     args = mock_cursor.executemany.call_args
     assert "INSERT INTO table" in args[0][0]
     assert args[0][1] == rows
+
+
+@patch("multids.connectors.sync.mssql.pyodbc")
+def test_mssql_write_records_groups_records_in_one_transaction(mock_pyodbc):
+    conn = mock_pyodbc.connect.return_value
+    cursor = conn.cursor.return_value
+    c = SyncMSSQLConnector(dsn="DSN=test")
+
+    result = c.write_records("tbl", [{"id": 1, "a": "x"}, {"id": 2, "b": "y"}, {"id": 3}], batch_size=1)
+
+    assert result.items_written == 3
+    assert [call.args for call in cursor.executemany.call_args_list] == [
+        ("INSERT INTO tbl (id,a) VALUES (?,?)", [(1, "x")]),
+        ("INSERT INTO tbl (id,b) VALUES (?,?)", [(2, "y")]),
+        ("INSERT INTO tbl (id) VALUES (?)", [(3,)]),
+    ]
+    conn.commit.assert_called_once_with()
+
+
+@patch("multids.connectors.sync.mssql.pyodbc")
+def test_mssql_bulk_insert_rolls_back_when_a_batch_fails(mock_pyodbc):
+    conn = mock_pyodbc.connect.return_value
+    conn.cursor.return_value.executemany.side_effect = [None, RuntimeError("boom")]
+    c = SyncMSSQLConnector(dsn="DSN=test")
+
+    with pytest.raises(ConnectorError):
+        c.bulk_insert("tbl", ["id"], [[1], [2]], batch_size=1)
+
+    conn.commit.assert_not_called()
+    conn.rollback.assert_called_once_with()

@@ -73,8 +73,8 @@ After any operation raises, the connector must leave the system in one of these 
 ### 3.4 SQL transactions
 - **Atomicity**: `execute`, `execute_many`, `bulk_insert`, and `write_records` each run inside a single transaction
   (`engine.begin()`); a failure rolls back that transaction's writes.
-- **No cross-batch atomicity**: a multi-batch `bulk_insert` commits per batch; a mid-way failure leaves earlier
-  batches committed.
+- **Batches share the transaction**: `chunk_size` and `batch_size` only control how many rows are sent at a time; a
+  mid-way failure leaves none of the call's rows committed.
 
 ### 3.5 OpenSearch bulk
 - **Partial success**: `bulk_index` reports per-item failures in `BulkWriteResult.failed_items`; successful items

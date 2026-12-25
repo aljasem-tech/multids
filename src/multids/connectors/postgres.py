@@ -195,8 +195,10 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         records:
             Iterable or async iterator of mapping records.
         columns:
-            Column names to insert. If ``None``, inferred from the first
-            record's keys.
+            Column names to insert for every record; missing fields become
+            ``NULL``. If ``None``, each record is written with only the fields
+            it contains, using one COPY per run of records with the same
+            fields. All records are written in a single transaction.
         """
 
         async def run() -> int:
@@ -206,13 +208,15 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             if not records_list:
                 return 0
 
-            cols = columns or list(records_list[0].keys())
-            tuples = [tuple(r.get(col) for col in cols) for r in records_list]
+            groups = [(columns, records_list)] if columns else group_by_columns(records_list)
 
             try:
                 pool = await self._get_pool()
                 async with pool.acquire() as conn:
-                    await conn.copy_records_to_table(table, records=tuples, columns=cols)
+                    async with conn.transaction():
+                        for cols, group in groups:
+                            tuples = [tuple(r.get(col) for col in cols) for r in group]
+                            await conn.copy_records_to_table(table, records=tuples, columns=cols)
                 return len(records_list)
             except ConnectorDependencyError:
                 raise

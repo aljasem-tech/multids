@@ -196,13 +196,22 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         )
         return WriteResult(items_written=total)
 
+    def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
+        """Insert records on ``conn``, writing each one with only the fields it contains."""
+        for columns, group in group_by_columns(records):
+            conn.execute(self._insert_statement(table, columns), group)
+
     def bulk_insert(
         self,
         table: str,
         rows: Iterable[Mapping[str, Any]],
         chunk_size: int = 1000,
     ) -> BulkWriteResult:
-        """Insert mapping rows in batches and return a backend-neutral summary."""
+        """Insert mapping rows in batches and return a backend-neutral summary.
+
+        Each row is written with only the fields it contains. All rows are
+        written in a single transaction.
+        """
         if chunk_size <= 0:
             raise ValueError("chunk_size must be greater than zero")
 
@@ -212,9 +221,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         except StopIteration:
             return BulkWriteResult(items_written=0)
 
-        columns = list(first_row.keys())
         rows_iter = chain([first_row], rows_iter)
-        stmt = self._insert_statement(table, columns)
 
         def run() -> int:
             written = 0
@@ -224,7 +231,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                         chunk = list(islice(rows_iter, chunk_size))
                         if not chunk:
                             break
-                        conn.execute(stmt, chunk)
+                        self._insert_batch(conn, table, chunk)
                         written += len(chunk)
             except ConnectorDependencyError:
                 raise
@@ -251,25 +258,19 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than zero")
 
-        stmt: Any = None
-
         def run() -> int:
-            nonlocal stmt
-            stmt = None
             written = 0
             batch: list[dict[str, Any]] = []
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for record in records:
-                        if stmt is None:
-                            stmt = self._insert_statement(target, list(record.keys()))
                         batch.append(dict(record))
                         if len(batch) >= batch_size:
-                            conn.execute(stmt, batch)
+                            self._insert_batch(conn, target, batch)
                             written += len(batch)
                             batch = []
-                    if batch and stmt is not None:
-                        conn.execute(stmt, batch)
+                    if batch:
+                        self._insert_batch(conn, target, batch)
                         written += len(batch)
             except ConnectorDependencyError:
                 raise

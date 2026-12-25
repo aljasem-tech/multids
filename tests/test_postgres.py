@@ -1,6 +1,7 @@
 """Unit tests for the PostgreSQL connectors (mocked asyncpg / psycopg2)."""
 
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -401,3 +402,46 @@ class TestSyncPostgreSQLConnector:
         # The COPY buffer should contain \N for NULL
         copy_call = conn._cursor.executed[0]
         assert "\\N" in copy_call[1]
+
+
+MIXED: list[dict[str, Any]] = [
+    {"id": 1, "name": "a"},
+    {"name": "b", "id": 2},
+    {"id": 3, "age": 30},
+    {"id": 4, "name": "d"},
+]
+
+
+@pytest.mark.asyncio
+async def test_async_copy_groups_records_by_their_fields():
+    conn = FakeAsyncpgConn()
+    pg = PostgreSQLConnector("postgresql://localhost/db")
+    pg._pool = FakePool(conn)
+
+    result = await pg.write_records("users", MIXED)
+
+    assert result.items_written == 4
+    assert conn.copied == [
+        ("users", [(1, "a"), (2, "b")], ["id", "name"]),
+        ("users", [(3, 30)], ["id", "age"]),
+        ("users", [(4, "d")], ["id", "name"]),
+    ]
+
+
+def test_sync_copy_groups_records_by_their_fields_in_one_transaction():
+    conn = MagicMock(closed=0)
+    copied = []
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.copy_expert.side_effect = lambda sql, buffer: copied.append((sql.split(" FROM ")[0], buffer.read()))
+    pg = SyncPostgreSQLConnector("postgresql://localhost/db")
+    pg._conn = conn
+
+    result = pg.write_records("users", MIXED)
+
+    assert result.items_written == 4
+    assert copied == [
+        ("COPY users (id, name)", "1\ta\n2\tb\n"),
+        ("COPY users (id, age)", "3\t30\n"),
+        ("COPY users (id, name)", "4\td\n"),
+    ]
+    conn.commit.assert_called_once_with()

@@ -1,4 +1,4 @@
-"""Upsert tests against a real SQLite database file, async and sync."""
+"""Upsert and bulk insert tests against a real SQLite database file, async and sync."""
 
 import inspect
 
@@ -119,6 +119,34 @@ async def test_failed_upsert_writes_nothing(database, key):
 
     with pytest.raises(ConnectorError):
         await database.upsert([{"id": 1, "name": "valid"}, {"id": 2, "name": None}], **key)
+
+    assert await database.rows() == []
+    await _resolve(database.connector.close())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method, size", [("bulk_insert", "chunk_size"), ("write_records", "batch_size")])
+@pytest.mark.parametrize("batch", [2, 1000])
+async def test_insert_writes_only_the_fields_each_record_contains(database, method, size, batch):
+    await database.execute(f"CREATE TABLE items ({COLUMNS})")
+    records = [{"id": 1, "name": "one"}, {"id": 2, "name": "two", "qty": 2}, {"qty": None, "id": 3}, {"id": 4}]
+
+    result = await _resolve(getattr(database.connector, method)("items", records, **{size: batch}))
+
+    assert await database.rows() == [(1, "one", 7), (2, "two", 2), (3, None, None), (4, None, 7)]
+    assert result.items_written == 4
+    await _resolve(database.connector.close())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method, size", [("bulk_insert", "chunk_size"), ("write_records", "batch_size")])
+async def test_failed_insert_with_mixed_fields_writes_nothing(database, method, size):
+    await database.execute(f"CREATE TABLE items ({COLUMNS})")
+
+    with pytest.raises(ConnectorError):
+        await _resolve(
+            getattr(database.connector, method)("items", [{"id": 1, "name": "a"}, {"id": 1, "qty": 2}], **{size: 1})
+        )
 
     assert await database.rows() == []
     await _resolve(database.connector.close())

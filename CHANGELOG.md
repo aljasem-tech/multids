@@ -33,6 +33,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - **Transfer resume:** resuming the same transfer more than once no longer copies records again.
+- **Bulk inserts with mixed fields:** `bulk_insert()`, `write_records()`, and PostgreSQL `copy_records_to_table()` now write each record with the fields it contains, so omitted columns get their database default. Previously only the first record's fields were used: extra fields were dropped silently, and missing ones became `NULL` or raised an error.
+- **SQL Server (sync):** a failed bulk insert is now rolled back completely. Earlier batches used to stay committed.
 - **Schema discovery:** `discover_schema()` now works on async PostgreSQL and MySQL 8, reports primary keys on PostgreSQL and SQL Server, accepts `schema.table` names, and only looks in the current database on MySQL.
 - **Documentation:** removed references to the deleted `multids.ai` module and corrected the MySQL and PostgreSQL `fetch_rows` examples.
 
