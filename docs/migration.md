@@ -3,6 +3,13 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.4 to 1.5
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| OpenSearch `delete()` | It raises an error when the server refuses the request, and returns `items_written=0` for a missing document. Both were reported as success before. | Check code that relies on the result. |
+| OpenSearch document ids | `index_doc()` and `delete()` escape ids in the URL. | Pass ids unescaped. |
+
 ## From 1.3 to 1.4
 
 No API was removed. Check these points:

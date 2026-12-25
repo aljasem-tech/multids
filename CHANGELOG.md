@@ -7,6 +7,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **S3 `delete_objects()`** deletes many objects with up to 1,000 keys per request, and reports the keys that S3 refused to delete.
+- **OpenSearch `bulk_delete()`** deletes documents by id and reports failures.
+- **OpenSearch `search_after()`** reads all hits in sorted order without keeping a scroll open, and can continue later. It raises `ValueError` when the sort is not unique, instead of skipping documents.
+- **OpenSearch `index_exists()`**.
+
+### Changed
+
+- OpenSearch `delete()` returns `items_written=0` when the document does not exist.
+
+### Fixed
+
+- Async S3 `generate_presigned_url()` returned a coroutine instead of the URL.
+- OpenSearch `delete()` reported success when the server refused the request.
+- OpenSearch document ids with characters such as `/` or `?` work in `index_doc()` and `delete()`.
+
 ## [1.4.0] - 2026-12-25
 
 ### Added

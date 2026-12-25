@@ -85,6 +85,24 @@ async def run():
 asyncio.run(run())
 ```
 
+Delete many objects at once with `delete_objects`. It takes any iterable of keys, including the result of `list_keys`:
+
+```python
+import asyncio
+from multids.connectors.s3 import S3Connector
+
+
+async def clean_up():
+    async with S3Connector() as s3:
+        result = await s3.delete_objects("my-bucket", s3.list_keys("my-bucket", prefix="exports/tmp/"))
+        print(f"Deleted {result.items_written} objects")
+        for failure in result.failed_items:
+            print(failure["key"], failure["code"])
+
+
+asyncio.run(clean_up())
+```
+
 ## S3: sync usage
 
 ```python
@@ -123,6 +141,38 @@ async def stream_search():
 
 asyncio.run(stream_search())
 ```
+
+### Read in sorted order and continue later
+
+`scroll()` reads a fixed snapshot, but keeps it open on the server and must continue within a minute. `search_after()`
+keeps nothing open, so the reader can be slow, or stop and continue later from the `sort` value of the last hit:
+
+```python
+import asyncio
+from multids.connectors.opensearch import OpenSearchConnector
+
+
+async def read_sorted():
+    async with OpenSearchConnector("http://localhost:9200") as oc:
+        if not await oc.index_exists("my-index"):
+            return
+        await oc.upsert("my-index", [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}, {"id": 3, "name": "c"}])
+
+        query = {"query": {"exists": {"field": "id"}}}
+        position = None
+        async for hit in oc.search_after("my-index", query, sort=["id"], after=position):
+            print(hit["_source"])
+            position = hit["sort"]  # save this to continue later
+
+        result = await oc.bulk_delete("my-index", ["1", "2"])
+        print(f"Deleted {result.items_written} documents")
+
+
+asyncio.run(read_sorted())
+```
+
+The sort must be unique for every document, for example `["created_at", "id"]`. Otherwise documents would be skipped, so
+`search_after` raises `ValueError` instead.
 
 OpenSearch uses exponential backoff by default. Tune it with `max_retries`, `backoff_factor`, and `max_backoff`:
 

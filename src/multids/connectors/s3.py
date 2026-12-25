@@ -5,9 +5,11 @@ import inspect
 import json
 import os
 import tempfile
+from functools import partial
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from ..batches import aiter_batches
 from ..contracts import (
     BulkWriteResult,
     Capabilities,
@@ -28,6 +30,9 @@ ProgressCallback = Callable[[int, int], Any]
 OverallProgressCallback = Callable[[int, Optional[int]], Any]
 
 _BACKEND = "s3"
+
+#: S3 accepts at most this many keys in one delete request.
+_MAX_DELETE_KEYS = 1_000
 
 
 async def _close_stream(stream: Any) -> None:
@@ -164,6 +169,49 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             resource=f"{bucket}/{key}",
         )
 
+    async def delete_objects(self, bucket: str, keys: Iterable[str] | AsyncIterable[str]) -> BulkWriteResult:
+        """Delete many S3 objects, with up to 1,000 keys per request.
+
+        ``keys`` can be the result of :meth:`list_keys`. Like S3 itself, this
+        counts a key that does not exist as deleted. Keys that S3 refused to
+        delete are listed in ``failed_items`` as ``{"key", "code", "message"}``;
+        the others are deleted all the same.
+        """
+        if not bucket:
+            raise ValueError("bucket is required for S3Connector")
+        self._require_client()
+
+        async def delete(batch: list[str]) -> list[dict[str, Any]]:
+            try:
+                async with self._client_cm() as client:
+                    response = await client.delete_objects(
+                        Bucket=bucket, Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True}
+                    )
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_botocore_error(exc, backend=_BACKEND, operation="s3.delete_objects") from exc
+            return [
+                {"key": error.get("Key"), "code": error.get("Code"), "message": error.get("Message")}
+                for error in response.get("Errors", [])
+            ]
+
+        count = 0
+        failures: list[dict[str, Any]] = []
+        async for batch in aiter_batches(keys, _MAX_DELETE_KEYS):
+            failures += await run_operation(
+                partial(delete, batch),
+                config=self.retry_config,
+                backend=_BACKEND,
+                operation_name="s3.delete_objects",
+                telemetry=self.telemetry,
+                resource=bucket,
+            )
+            count += len(batch)
+        return BulkWriteResult(items_written=count - len(failures), failed_items=tuple(failures))
+
     @staticmethod
     def _bucket(ref: ObjectRef) -> str:
         if not ref.container:
@@ -207,7 +255,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         self._require_client()
         client_method = "get_object" if method.upper() == "GET" else "put_object"
         async with self._client_cm() as client:
-            url = client.generate_presigned_url(
+            url = await client.generate_presigned_url(
                 ClientMethod=client_method,
                 Params={"Bucket": bucket, "Key": key},
                 ExpiresIn=expiration,

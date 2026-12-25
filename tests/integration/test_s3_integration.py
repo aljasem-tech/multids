@@ -214,3 +214,37 @@ async def test_s3_resumable_multipart_with_checkpoint(tmp_path):
         except Exception:
             pass
         await connector.close()
+
+
+async def test_s3_batch_delete_and_presigned_url():
+    cfg = _config()
+    if cfg is None:
+        pytest.skip("S3 integration environment not configured")
+    from urllib.request import urlopen
+
+    from multids.connectors.sync.s3 import SyncS3Connector
+
+    prefix = f"multids-it/{uuid.uuid4()}"
+    connector = _connector(cfg)
+    sync = SyncS3Connector(region_name=cfg["region"], endpoint_url=cfg["endpoint_url"])
+    try:
+        keys = await _make_objects(connector, cfg["bucket"], prefix, 6)
+        special = f"{prefix}/ünï & <code> + 100%.txt"
+        await connector.write_bytes(b"special", cfg["bucket"], special)
+
+        url = await connector.generate_presigned_url(cfg["bucket"], special)
+        with urlopen(url) as response:  # noqa: S310
+            assert response.read() == b"special"
+
+        result = await connector.delete_objects(cfg["bucket"], [special, keys[0]])
+        assert (result.items_written, result.failed_items) == (2, ())
+        assert [key async for key in connector.list_keys(cfg["bucket"], prefix)] == keys[1:]
+        # More keys than one request accepts; missing keys count as deleted.
+        many = [keys[1], *(f"{prefix}/missing-{i}" for i in range(1_100)), keys[2]]
+        assert sync.delete_objects(cfg["bucket"], many).items_written == 1_102
+        result = await connector.delete_objects(cfg["bucket"], connector.list_keys(cfg["bucket"], prefix, page_size=2))
+        assert result.items_written == 3
+        assert [key async for key in connector.list_keys(cfg["bucket"], prefix)] == []
+    finally:
+        await connector.close()
+        sync.close()

@@ -91,6 +91,8 @@ S3Connector(
 | `write_json(data, bucket, key)` / `read_json(bucket, key)`                 | JSON helpers                                    |
 | `list_keys(bucket, prefix="")`                                             | Paginated key listing                           |
 | `delete_object(bucket, key)`                                               | Delete an object                                |
+| `delete_objects(bucket, keys)`                                             | Delete many objects; reports refused keys       |
+| `generate_presigned_url(bucket, key, expiration=3600, method="GET")`       | Temporary URL for a download or upload (`PUT`)  |
 
 ### OpenSearchConnector (async)
 
@@ -107,7 +109,11 @@ OpenSearchConnector(
 | `index_doc(index, doc)`                             | Index a single document                  |
 | `bulk_index(index, docs, chunk_size=500)`           | Bulk index with per-item failure reporting|
 | `search(index, query, size=10)`                     | Search; returns the raw response         |
-| `scroll(index, query, scroll="1m")`                 | Async-iterate over large result sets     |
+| `scroll(index, query, scroll="1m")`                 | Async-iterate over a fixed snapshot of the results |
+| `search_after(index, query, sort, after=None, page_size=1000)` | Async-iterate in sorted order; can stop and continue later |
+| `upsert(index, docs)`                               | Insert or replace documents by id        |
+| `delete(index, id)` / `bulk_delete(index, ids)`     | Delete one or many documents by id       |
+| `index_exists(index)`, `create_index(index, ...)`, `delete_index(index)` | Manage indices |
 
 ### SQLConnectorBase / MySQLConnector (async)
 

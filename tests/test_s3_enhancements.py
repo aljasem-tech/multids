@@ -65,7 +65,7 @@ class _PresignedClient:
     async def __aexit__(self, exc_type, exc, tb):
         return False
 
-    def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):  # noqa: N803
+    async def generate_presigned_url(self, ClientMethod, Params, ExpiresIn):  # noqa: N803
         self.calls.append((ClientMethod, Params, ExpiresIn))
         return f"https://presigned/{Params['Bucket']}/{Params['Key']}?exp={ExpiresIn}"
 

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional
+from urllib.parse import quote
 
+from ...batches import iter_batches
 from ...contracts import (
     BulkWriteResult,
     Capabilities,
@@ -18,7 +21,15 @@ from ...contracts import (
 from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import bulk_index_lines, dump_document, map_opensearch_type, random_document_id, split_document_id
+from ...schema import (
+    bulk_index_lines,
+    check_unique_sort,
+    dump_document,
+    map_opensearch_type,
+    random_document_id,
+    read_bulk_delete,
+    split_document_id,
+)
 from ...telemetry import Telemetry
 
 logger = logging.getLogger("multids.connectors.opensearch")
@@ -338,6 +349,14 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         self._raise_for_status(r)
         return r.json()
 
+    def index_exists(self, index: str) -> bool:
+        """Tell whether an index or alias exists."""
+        r = self._request("HEAD", f"/{index}", headers=self._auth_headers(), **self._auth_kwargs())
+        if r.status_code == 404:
+            return False
+        self._raise_for_status(r)
+        return True
+
     def update_settings(self, index: str, settings: Dict[str, Any]) -> Dict[str, Any]:
         """Update index settings."""
         headers = self._auth_headers()
@@ -392,7 +411,9 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         if id is None:
             r = self._request("POST", f"/{index}/_doc", content=body, headers=headers, **self._auth_kwargs())
         else:
-            r = self._request("PUT", f"/{index}/_doc/{id}", content=body, headers=headers, **self._auth_kwargs())
+            r = self._request(
+                "PUT", f"/{index}/_doc/{quote(str(id), safe='')}", content=body, headers=headers, **self._auth_kwargs()
+            )
         self._raise_for_status(r)
         return r.json()
 
@@ -440,6 +461,39 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
 
         return results
 
+    def bulk_delete(
+        self,
+        index: str,
+        ids: Iterable[str],
+        chunk_size: int = 500,
+        refresh: bool = False,
+    ) -> BulkWriteResult:
+        """Delete documents by ``_id``, with up to ``chunk_size`` ids per request.
+
+        ``items_written`` is the number of deleted documents. Ids that do not
+        exist are not counted. Documents that OpenSearch refused to delete are
+        listed in ``failed_items`` as ``{"id", "status", "error"}``; the others
+        are deleted all the same.
+        """
+        headers = self._auth_headers()
+        headers.setdefault("Content-Type", "application/x-ndjson")
+        deleted = 0
+        failures: List[Dict[str, Any]] = []
+        for batch in iter_batches(ids, chunk_size):
+            lines = [json.dumps({"delete": {"_index": index, "_id": id}}, ensure_ascii=False) for id in batch]
+            r = self._request(
+                "POST",
+                f"/_bulk?refresh={str(refresh).lower()}",
+                content="\n".join(lines) + "\n",
+                headers=headers,
+                **self._auth_kwargs(),
+            )
+            self._raise_for_status(r)
+            count, failed = read_bulk_delete(r.json())
+            deleted += count
+            failures.extend(failed)
+        return BulkWriteResult(items_written=deleted, failed_items=tuple(failures))
+
     def write_records(
         self,
         target: str,
@@ -467,6 +521,47 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         r = self._request("POST", f"/{index}/_search", json=body, headers=headers, **self._auth_kwargs())
         self._raise_for_status(r)
         return r.json()
+
+    def search_after(
+        self,
+        index: str,
+        query: Dict[str, Any],
+        sort: List[Any],
+        *,
+        after: Optional[List[Any]] = None,
+        page_size: int = 1_000,
+    ) -> Iterator[Dict[str, Any]]:
+        """Yield all hits in the order of ``sort``, one page at a time.
+
+        Unlike :meth:`scroll`, this keeps nothing open on the server, so the
+        reader can be slow, stop, and continue later: pass the ``"sort"`` value
+        of the last hit as ``after``.
+
+        The sort values must be unique for every document, for example
+        ``["created_at", "id"]``. Otherwise ``ValueError`` is raised, because
+        hits would be skipped. Documents that change while reading can be
+        missed or seen twice; use :meth:`scroll` for a fixed snapshot.
+        """
+        if not sort or isinstance(sort, str):
+            raise ValueError("sort must be a list with at least one field")
+        if page_size <= 0:
+            raise ValueError("page_size must be greater than zero")
+        # One hit more than needed shows whether the sort is unique at the end of the page.
+        body = {"track_total_hits": False, **query, "sort": sort, "size": page_size + 1}
+        while True:
+            if after is not None:
+                body["search_after"] = after
+            r = self._request(
+                "POST", f"/{index}/_search", json=body, headers=self._auth_headers(), **self._auth_kwargs()
+            )
+            self._raise_for_status(r)
+            hits = r.json()["hits"]["hits"]
+            check_unique_sort(hits, page_size)
+            for hit in hits[:page_size]:
+                yield hit
+            if len(hits) <= page_size:
+                return
+            after = hits[page_size - 1]["sort"]
 
     def scroll(self, index: str, query: Dict[str, Any], scroll: str = "1m") -> Iterator[Dict[str, Any]]:
         """Scroll over search results. Yields individual hits (dicts)."""
@@ -549,13 +644,16 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         return BulkWriteResult(items_written=len(documents))
 
     def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
-        """Delete document ``id`` from ``target`` index."""
-        self._request(
+        """Delete document ``id`` from ``target`` index. ``items_written`` is 0 when it does not exist."""
+        r = self._request(
             "DELETE",
-            f"/{target}/_doc/{id}",
+            f"/{target}/_doc/{quote(str(id), safe='')}",
             headers=self._auth_headers(),
             **self._auth_kwargs(),
         )
+        if r.status_code == 404:
+            return WriteResult(items_written=0)
+        self._raise_for_status(r)
         return WriteResult(items_written=1)
 
     def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:

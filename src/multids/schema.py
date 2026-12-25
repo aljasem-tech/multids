@@ -573,6 +573,34 @@ def bulk_index_lines(
     return json.dumps({"index": action}, ensure_ascii=False), dump_document(document)
 
 
+def read_bulk_delete(response: Mapping[str, Any]) -> tuple[int, list[dict[str, Any]]]:
+    """Return the number of deleted documents and the failures of one bulk request.
+
+    A document that did not exist is neither deleted nor a failure.
+    """
+    deleted = 0
+    failures: list[dict[str, Any]] = []
+    for item in response.get("items", []):
+        outcome = item["delete"]
+        if outcome.get("error"):
+            failures.append({"id": outcome.get("_id"), "status": outcome.get("status"), "error": outcome["error"]})
+        elif outcome.get("result") == "deleted":
+            deleted += 1
+    return deleted, failures
+
+
+def check_unique_sort(hits: list[dict[str, Any]], page_size: int) -> None:
+    """Raise when the next page would skip hits with the same sort values as the last hit of this page.
+
+    ``hits`` holds one hit more than ``page_size`` unless it is the last page.
+    """
+    if len(hits) > page_size and hits[page_size]["sort"] == hits[page_size - 1]["sort"]:
+        raise ValueError(
+            "search_after needs a sort that is unique for every document, but several have "
+            f"{hits[page_size]['sort']!r}; add a unique field to the sort"
+        )
+
+
 def random_document_id(document: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     """Return a new random ``_id`` and the document, so that a retried request does not add the document twice."""
     return uuid.uuid4().hex, dict(document)

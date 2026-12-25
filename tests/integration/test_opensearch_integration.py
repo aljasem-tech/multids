@@ -103,3 +103,56 @@ async def test_repeated_upsert_does_not_duplicate_documents():
     finally:
         await connector._request("DELETE", f"/{index}")
         await connector.close()
+
+
+@pytest.mark.real_integration
+@pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+@pytest.mark.asyncio
+async def test_bulk_delete_index_exists_and_search_after(is_async: bool):
+    import inspect
+
+    from multids.connectors.opensearch import OpenSearchConnector
+
+    url = os.environ.get("OPENSEARCH_URL")
+    if not url:
+        pytest.skip("OPENSEARCH_URL not set")
+
+    async def get(value):
+        if inspect.isasyncgen(value):
+            return [item async for item in value]
+        if inspect.isgenerator(value):
+            return list(value)
+        return await value if inspect.isawaitable(value) else value
+
+    connector = (OpenSearchConnector if is_async else SyncOpenSearchConnector)(url)
+    index = f"multids-it-{uuid.uuid4().hex[:12]}"
+    query: dict = {"query": {"match_all": {}}}
+    try:
+        assert await get(connector.index_exists(index)) is False
+        missing = await get(connector.bulk_delete(index, ["1"]))
+        assert missing.items_written == 0
+
+        await get(connector.create_index(index))
+        assert await get(connector.index_exists(index)) is True
+        await get(connector.upsert(index, [{"id": i, "group": i % 2} for i in range(25)]))
+        await get(connector.index_doc(index, {"id": 99, "group": 0}, id="a/b ü"))
+        await get(connector._request("POST", f"/{index}/_refresh"))
+
+        for size in (1, 5, 13, 26, 100):
+            hits = await get(connector.search_after(index, query, ["id"], page_size=size))
+            assert [hit["_source"]["id"] for hit in hits] == [*range(25), 99]
+        rest = await get(connector.search_after(index, query, [{"group": "desc"}, "id"], after=[1, 21], page_size=4))
+        assert [hit["_source"]["id"] for hit in rest] == [23, *range(0, 25, 2), 99]
+        with pytest.raises(ValueError, match="unique"):
+            await get(connector.search_after(index, query, ["group"], page_size=5))
+
+        assert (await get(connector.delete(index, "a/b ü"))).items_written == 1
+        assert (await get(connector.delete(index, "a/b ü"))).items_written == 0
+        ids = [str(i) for i in range(20)] + ["unknown"]
+        result = await get(connector.bulk_delete(index, ids, chunk_size=7, refresh=True))
+        assert (result.items_written, result.failed_items) == (20, ())
+        hits = await get(connector.search_after(index, query, ["id"]))
+        assert [hit["_source"]["id"] for hit in hits] == [20, 21, 22, 23, 24]
+    finally:
+        await get(connector._request("DELETE", f"/{index}"))
+        await get(connector.close())
