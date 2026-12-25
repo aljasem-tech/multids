@@ -120,6 +120,12 @@ class Database:
         return self.sqlite.execute("SELECT * FROM t ORDER BY 1").fetchall()
 
 
+@pytest.fixture(autouse=True)
+def without_a_driver(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sync connector only checks that pyodbc is there; the tests do not use it."""
+    monkeypatch.setattr("multids.connectors.sync.mssql.pyodbc", object())
+
+
 pytestmark = [pytest.mark.asyncio, pytest.mark.parametrize("mode", ["async", "sync"])]
 COLUMNS = "id INTEGER PRIMARY KEY, name TEXT, qty INTEGER"
 
