@@ -11,11 +11,12 @@ import pytest
 from test_object_stores_integration import _connector, _get, _stream
 
 from multids.connectors.s3 import S3Connector
+from multids.connectors.sync.s3 import SyncS3Connector
 
 pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
 
 MIB = 1024 * 1024
-CASES = [("s3", True), ("azure", True), ("azure", False), ("gcs", True), ("gcs", False)]
+CASES = [("s3", True), ("s3", False), ("azure", True), ("azure", False), ("gcs", True), ("gcs", False)]
 cases = pytest.mark.parametrize("store,is_async", CASES, ids=[f"{s}-{'async' if a else 'sync'}" for s, a in CASES])
 DATA = random.Random(1).randbytes(27 * MIB + 12_345)
 
@@ -26,7 +27,8 @@ def connect(store: str, is_async: bool) -> tuple[Any, str]:
     if not os.environ.get("MULTIDS_S3_TEST_BUCKET"):
         pytest.skip("MULTIDS_S3_TEST_BUCKET is not set")
     options: dict[str, Any] = {"part_size": 5 * MIB, "endpoint_url": os.environ.get("AWS_ENDPOINT_URL")}
-    return S3Connector(os.environ.get("AWS_REGION", "us-east-1"), **options), os.environ["MULTIDS_S3_TEST_BUCKET"]
+    cls: Any = S3Connector if is_async else SyncS3Connector
+    return cls(os.environ.get("AWS_REGION", "us-east-1"), **options), os.environ["MULTIDS_S3_TEST_BUCKET"]
 
 
 def chunks(data: bytes, size: int = MIB) -> list[bytes]:

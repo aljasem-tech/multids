@@ -16,6 +16,7 @@ import uuid
 import pytest
 
 from multids.connectors.sql import MySQLConnector
+from multids.connectors.sync.sql import SyncMySQLConnector
 from multids.errors import ConnectorError
 
 pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
@@ -103,3 +104,22 @@ async def test_mysql_failure_recovery_raises_typed_error():
         except Exception:
             pass
         await connector.close()
+
+
+async def test_mysql_colons_inside_strings():
+    connector = _connector()
+    if connector is None:
+        pytest.skip("MULTIDS_MYSQL_URL not set")
+
+    query = """SELECT 'x :name' AS a, '50%:00' AS b, 'it\\'s :c' AS c, "q :d" AS d, 1 AS `e :e`, :name AS f -- :g"""
+    expected = [{"a": "x :name", "b": "50%:00", "c": "it's :c", "d": "q :d", "e :e": 1, "f": "v:w"}]
+    try:
+        assert [row async for row in connector.fetch_rows(query, name="v:w")] == expected
+        assert await connector.execute("DO ':a'") is not None
+    finally:
+        await connector.close()
+    sync = SyncMySQLConnector(str(_url()).replace("asyncmy", "pymysql").replace("aiomysql", "pymysql"))
+    try:
+        assert list(sync.fetch_rows(query, name="v:w")) == expected
+    finally:
+        sync.close()

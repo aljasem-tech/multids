@@ -92,6 +92,7 @@ class SyncS3ConnectorSettings(BaseModel):
     session_token: Optional[str] = None
     profile_name: Optional[str] = None
     endpoint_url: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0

@@ -23,6 +23,7 @@ from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
+from ...sql_params import escape_colons
 from ...telemetry import Telemetry
 from .._secret import Secret
 from ..sql import connect_to_url, engine_pool_options
@@ -142,6 +143,10 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         quote = self._quote_char
         return f"{quote}{name.replace(quote, quote + quote)}{quote}"
 
+    def _text(self, query: str) -> Any:
+        """Return a statement whose placeholders are only those outside of strings and comments."""
+        return text(escape_colons(query, mysql=self._quote_char == "`"))
+
     def _insert_statement(self, table: str, columns: list[str]) -> Any:
         """Build a parameterised INSERT statement for the given columns."""
         column_list = ", ".join(self._quote_identifier(column) for column in columns)
@@ -157,7 +162,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                 conn = self._get_engine().connect()
                 # stream_results=True might be needed for server-side cursors depending on driver
                 streaming = conn.execution_options(stream_results=True)
-                return conn, streaming.execute(text(query), to_sql_params(params))
+                return conn, streaming.execute(self._text(query), to_sql_params(params))
             except BaseException as exc:
                 # The next attempt takes another connection, because this one may be lost.
                 if conn is not None:
@@ -188,7 +193,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         def run() -> WriteResult:
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    result = conn.execute(text(statement), to_sql_params(params))
+                    result = conn.execute(self._text(statement), to_sql_params(params))
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -218,7 +223,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for params in params_iter:
-                        result = conn.execute(text(statement), to_sql_params(params))
+                        result = conn.execute(self._text(statement), to_sql_params(params))
                         total += _affected_rows(result)
             except ConnectorDependencyError:
                 raise

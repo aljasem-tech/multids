@@ -1,5 +1,6 @@
 import json
 from functools import partial
+from itertools import chain
 from typing import Any, Iterable, Iterator, Mapping, Optional
 
 try:
@@ -25,6 +26,7 @@ from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, 
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...schema import object_from_record
 from ...telemetry import Telemetry
+from .._uploads import UploadCheckpoint, digest_of, split
 
 _BACKEND = "s3"
 
@@ -87,11 +89,13 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
         pool_config: PoolConfig | None = None,
+        part_size: int = 8 * 1024 * 1024,
     ):
         if boto3 is None:
             raise ImportError("boto3 is required for SyncS3Connector. Install with `pip install multids[sync]`")
 
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
+        self.part_size = part_size
         self.telemetry = telemetry or Telemetry()
         self._session = boto3.Session(
             aws_access_key_id=aws_access_key_id,
@@ -380,13 +384,29 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         key: str = "",
         hook: Optional[SyncContentHook] = None,
         *args: Any,
+        checkpoint_path: Optional[str] = None,
+        resume: bool = False,
         **kwargs: Any,
     ) -> None:
+        """Write a byte stream of any length, holding only a few parts in memory.
+
+        With ``checkpoint_path``, the finished parts are recorded in a file.
+        After an error, call the method again with ``resume=True``, the same
+        ``checkpoint_path`` and the whole stream from its beginning. Parts that
+        are stored already are compared and not sent again. A stream with other
+        content raises ``ValueError``. Such an upload sends one part after the
+        other.
+        """
         if not bucket or not key:
             raise ValueError("bucket and key are required")
 
         if hook:
             stream = hook.pre_write(stream)
+
+        if checkpoint_path:
+            checkpoint = UploadCheckpoint(checkpoint_path, resume, f"s3://{bucket}/{key}", self.part_size)
+            self._write_resumable(stream, bucket, key, checkpoint)
+            return
 
         fileobj = IteratorFile(stream)
 
@@ -408,6 +428,61 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             retry=False,
             resource=f"{bucket}/{key}",
         )
+
+    def _call(self, name: str, bucket: str, key: str, **params: Any) -> Any:
+        """Call a method of the client for one object, and repeat it after a connection error."""
+
+        def run() -> Any:
+            try:
+                return getattr(self._client, name)(Bucket=bucket, Key=key, **params)
+            except Exception as exc:
+                raise map_botocore_error(exc, backend=_BACKEND, operation=f"s3.{name}") from exc
+
+        return run_operation_sync(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name=f"s3.{name}",
+            telemetry=self.telemetry,
+            resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
+        )
+
+    def _write_resumable(self, stream: Iterator[bytes], bucket: str, key: str, checkpoint: UploadCheckpoint) -> None:
+        if checkpoint.upload is not None and not self._upload_exists(bucket, key, checkpoint.upload):
+            checkpoint.restart()
+        parts = split(stream, checkpoint.part_size)
+        first = next(parts, b"")
+        second = next(parts, None)
+        if second is None and checkpoint.upload is None:
+            self._call("put_object", bucket, key, Body=first)
+            return
+
+        upload_id = checkpoint.upload or self._call("create_multipart_upload", bucket, key)["UploadId"]
+        checkpoint.start(upload_id)
+        finished: list[dict[str, Any]] = []
+        for number, data in enumerate(chain([first], [] if second is None else [second], parts), 1):
+            digest = digest_of(data)
+            stored = checkpoint.find(number, digest)
+            if stored is None:
+                sent = self._call("upload_part", bucket, key, UploadId=upload_id, PartNumber=number, Body=data)
+                info = {"PartNumber": number, "ETag": sent["ETag"], "size": len(data)}
+                checkpoint.add(number, digest, info)
+            else:
+                info = stored[1]
+            finished.append({"PartNumber": number, "ETag": info["ETag"]})
+        checkpoint.finish(len(finished))
+        self._call("complete_multipart_upload", bucket, key, UploadId=upload_id, MultipartUpload={"Parts": finished})
+        checkpoint.remove()
+
+    def _upload_exists(self, bucket: str, key: str, upload_id: str) -> bool:
+        """Whether an interrupted upload can be continued."""
+        try:
+            self._client.list_parts(Bucket=bucket, Key=key, UploadId=upload_id)
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            return not isinstance(response, dict) or response.get("Error", {}).get("Code") != "NoSuchUpload"
+        return True
 
     def write_bytes(
         self,

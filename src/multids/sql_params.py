@@ -1,7 +1,8 @@
 """Named ``:name`` placeholders for drivers that use another style.
 
-The MySQL connectors get named placeholders from SQLAlchemy. The PostgreSQL and
-SQL Server connectors translate them here, so the same query works everywhere.
+The MySQL connectors get named placeholders from SQLAlchemy, which also looks for
+them inside strings; :func:`escape_colons` prevents that. The PostgreSQL and SQL
+Server connectors translate them here, so the same query works everywhere.
 """
 
 from __future__ import annotations
@@ -27,6 +28,35 @@ _NAME = r"(?<![\w:]):(?P<name>[A-Za-z_]\w*)"
 _TOKENS = re.compile(f"{_STRINGS_AND_COMMENTS} | {_NAME}", re.VERBOSE | re.DOTALL)
 #: SQL Server also quotes identifiers with brackets. In PostgreSQL, brackets hold array elements.
 _MSSQL_TOKENS = re.compile(rf"{_STRINGS_AND_COMMENTS} | \[[^\]]*\] | {_NAME}", re.VERBOSE | re.DOTALL)
+
+#: MySQL has backslash escapes in strings, names in backticks, and other comments.
+_MYSQL_LITERALS = re.compile(
+    r"""
+      '(?:[^'\\]|\\.|'')*'
+    | "(?:[^"\\]|\\.|"")*"
+    | `(?:[^`]|``)*`
+    | --(?=\s|$)[^\n]*
+    | \#[^\n]*
+    | /\*(?!!).*?\*/                       # not /*! ... */, which MySQL runs
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+#: A colon that SQLAlchemy takes for the start of a placeholder.
+_BOUND_COLON = re.compile(r"(?<![:\w\\]):(?=\w+(?![:\w]))")
+
+
+def escape_colons(query: str, *, mysql: bool) -> str:
+    """Escape the colons in strings, quoted names and comments, which SQLAlchemy would take for placeholders."""
+    if ":" not in query:
+        return query
+    literals = _MYSQL_LITERALS if mysql else _TOKENS
+
+    def escape(match: re.Match[str]) -> str:
+        if match.groupdict().get("name"):
+            return match[0]
+        return _BOUND_COLON.sub(r"\\:", match[0])
+
+    return literals.sub(escape, query)
 
 
 def bind_params(  # noqa: C901

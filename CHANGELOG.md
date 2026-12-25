@@ -7,6 +7,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `SyncS3Connector.write_stream()` accepts `checkpoint_path` and `resume`, like the other object store connectors, and the constructor accepts `part_size`.
+
+### Fixed
+
+- MySQL queries with a colon inside a string, a quoted name or a comment, such as `'x :name'`, failed because it was taken for a placeholder.
+
 ## [1.8.0] - 2026-12-25
 
 ### Added

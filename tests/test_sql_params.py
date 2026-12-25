@@ -12,7 +12,7 @@ import pytest
 
 from multids.contracts import ConflictResolution, SchemaDescription, SchemaField, check_conflict_resolution
 from multids.schema import coerce_record, dump_document, split_bulk_insert_args
-from multids.sql_params import FORMAT, NUMERIC, QMARK, bind_params
+from multids.sql_params import FORMAT, NUMERIC, QMARK, bind_params, escape_colons
 
 QUERY = "SELECT * FROM t WHERE a = :a AND b > :b_2 AND c <> :a"
 
@@ -249,3 +249,27 @@ def test_opensearch_values_are_converted_only_where_needed():
     record = coerce_record(schema, {"ok": 1, "tags": ["a", "b"], "data": '{"a": 1}'})
 
     assert record == {"ok": True, "tags": ["a", "b"], "data": {"a": 1}}
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("SELECT 'x :name', :name", "SELECT 'x \\:name', :name"),
+        ("SELECT '50%:00', \"a :b\"", "SELECT '50%\\:00', \"a \\:b\""),
+        ("SELECT '12:00:00' AS t", "SELECT '12:00:00' AS t"),
+        (r"SELECT 'it\'s :a', :b", r"SELECT 'it\'s \:a', :b"),
+        ("SELECT 'it''s :a', :b", "SELECT 'it''s \\:a', :b"),
+        ("SELECT `a :b`, 1 # :c\n, :d", "SELECT `a \\:b`, 1 # \\:c\n, :d"),
+        ("SELECT 1 -- :a\n, :b /* :c */", "SELECT 1 -- \\:a\n, :b /* \\:c */"),
+        ("SELECT 5--:a", "SELECT 5--:a"),
+        ("SELECT /*! :a */ 1", "SELECT /*! :a */ 1"),
+        (r"SELECT '\:already escaped'", r"SELECT '\:already escaped'"),
+    ],
+)
+def test_colons_in_mysql_literals_are_no_placeholders(query: str, expected: str):
+    assert escape_colons(query, mysql=True) == expected
+
+
+def test_other_databases_do_not_escape_with_backslashes():
+    query = r"SELECT 'c:\', :a, 'x :b'"
+    assert escape_colons(query, mysql=False) == r"SELECT 'c:\', :a, 'x \:b'"

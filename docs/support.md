@@ -11,7 +11,7 @@ removal.
 | Backend     | Async | Sync | Install extra    | Contracts                                                              | Notes                                                    |
 |-------------|-------|------|------------------|------------------------------------------------------------------------|----------------------------------------------------------|
 | Local files | Yes   | Yes  | `local`          | `Async/SyncObjectStorage`                                              | Async mode uses `aiofiles`.                              |
-| Amazon S3   | Yes   | Yes  | `s3`             | `Async/SyncObjectStorage`                                              | The async connector can resume uploads.                  |
+| Amazon S3   | Yes   | Yes  | `s3`             | `Async/SyncObjectStorage`                                              | Both versions can resume uploads.                        |
 | Azure Blob Storage | Yes | Yes | `azure`       | `Async/SyncObjectStorage`                                              | Same methods as S3; both versions can resume uploads.    |
 | Google Cloud Storage | Yes | Yes | `gcs`       | `Async/SyncObjectStorage`                                              | Same methods as S3; both versions can resume uploads. Google's library is synchronous, so async mode uses threads. |
 | OpenSearch  | Yes   | Yes  | `opensearch`     | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Compatible with Elasticsearch-style APIs.                |
