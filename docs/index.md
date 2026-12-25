@@ -26,13 +26,15 @@ asyncio.run(main())
 ## Start here
 
 - [Quickstart](quickstart.md) — install, then S3, OpenSearch, SQL, sync usage, and error handling
+- [When to use multids](when-to-use.md) — good fits, poor fits, and alternatives
 - [Usage](usage.md) — patterns for every backend, including multipart resume and pagination
 
 ## Guides
 
+- [Transfer recipes](recipes.md) — complete programs for common transfers
 - [Data workflows](workflows.md) — copy and transform data between connectors without buffering
 - [Reliability & Observability](observability.md) — retries, timeouts, telemetry, and the error hierarchy
-- [Migration Guide](migration.md) — upgrading to multids 2.0.0
+- [Migration Guide](migration.md) — what to check when you upgrade
 - [API reference](api.md) — method signatures, errors, contracts, and the sync connector table
 - [Support & Compatibility](support.md) — Python versions, extras, CI coverage, and benchmark baselines
 

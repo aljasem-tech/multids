@@ -10,6 +10,7 @@ from ...contracts import (
     ObjectRef,
     SchemaDescription,
     WriteResult,
+    check_conflict_resolution,
 )
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncReadable, SyncWritable
 
@@ -203,8 +204,7 @@ class SyncLocalConnector(SyncConnectorContext, SyncConnector, SyncReadable, Sync
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
         if upsert_mode == "ignore":
             raise ValueError("Local connector does not support upsert_mode 'ignore'")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
         if conflict_resolution == "skip":
             raise ValueError("Local connector does not support conflict_resolution 'skip'")
         if conflict_columns:

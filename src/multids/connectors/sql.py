@@ -11,6 +11,7 @@ from ..contracts import (
     SchemaDescription,
     SchemaField,
     WriteResult,
+    check_conflict_resolution,
 )
 from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
@@ -34,6 +35,9 @@ T = TypeVar("T")
 
 _BACKEND = "sql"
 
+#: Rows per upsert statement on MySQL.
+_UPSERT_ROWS = 1_000
+
 
 def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
@@ -47,6 +51,10 @@ async def _aiter(records: Iterable[T] | AsyncIterator[T]) -> AsyncIterator[T]:
     else:
         for record in records:  # type: ignore[union-attr]
             yield record
+
+
+def _bind(params: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: to_sql_param(value) for name, value in params.items()}
 
 
 def _affected_rows(result: Any) -> int:
@@ -176,7 +184,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
 
             async def stream() -> Any:
                 try:
-                    return await conn.stream(text(query), params)
+                    return await conn.stream(text(query), _bind(params))
                 except ConnectorDependencyError:
                     raise
                 except asyncio.CancelledError:
@@ -202,7 +210,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         async def run() -> WriteResult:
             try:
                 async with self._get_engine().begin() as conn:  # type: ignore
-                    result = await conn.execute(text(statement), params)
+                    result = await conn.execute(text(statement), _bind(params))
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -242,7 +250,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             try:
                 async with self._get_engine().begin() as conn:  # type: ignore
                     for params in params_iter:
-                        result = await conn.execute(text(statement), params)
+                        result = await conn.execute(text(statement), _bind(params))
                         total += _affected_rows(result)
             except ConnectorDependencyError:
                 raise
@@ -265,7 +273,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
     async def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            params = [{column: to_sql_param(value) for column, value in record.items()} for record in group]
+            params = [_bind(record) for record in group]
             await conn.execute(self._insert_statement(table, columns), params)
 
     async def bulk_insert(
@@ -374,8 +382,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
     async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
         where = kwargs.pop("where", "id = :id")
-        await self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
-        return WriteResult(items_written=1)
+        return await self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
     async def upsert(  # noqa: C901
         self,
@@ -410,8 +417,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = []
         async for record in _aiter(records):
@@ -484,11 +490,10 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
                     )
             return sql
 
+        # MySQL sends many rows in one statement, except for "ignore", which handles duplicates row by row.
+        size = _UPSERT_ROWS if is_mysql and upsert_mode != "ignore" else 1
         statements = [
-            (sql, {column: to_sql_param(value) for column, value in row.items()})
-            for cols, rows in group_by_columns(records_list)
-            for sql in [_build_sql(cols)]
-            for row in rows
+            (_build_sql(cols), [_bind(row) for row in rows]) for cols, rows in group_by_columns(records_list)
         ]
 
         async def run() -> BulkWriteResult:
@@ -496,15 +501,18 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             written = 0
             try:
                 async with engine.begin() as conn:  # type: ignore
-                    for sql, params in statements:
-                        try:
-                            result = await conn.execute(text(sql), params)
-                        except Exception as exc:
-                            if is_mysql and upsert_mode == "ignore" and _is_mysql_duplicate(exc):
-                                continue
-                            raise
-                        # MySQL reports 2 affected rows when it updates an existing row.
-                        written += min(result.rowcount or 0, 1)
+                    for sql, rows in statements:
+                        statement = text(sql)
+                        for start in range(0, len(rows), size):
+                            batch = rows[start : start + size]
+                            try:
+                                result = await conn.execute(statement, batch if size > 1 else batch[0])
+                            except Exception as exc:
+                                if is_mysql and upsert_mode == "ignore" and _is_mysql_duplicate(exc):
+                                    continue
+                                raise
+                            # MySQL counts an updated row twice, and every row of a batch is inserted or updated.
+                            written += len(batch) if size > 1 else min(result.rowcount or 0, 1)
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:

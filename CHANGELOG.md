@@ -12,6 +12,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Resume without duplicates:** `transfer()` and `stream_transfer()` accept `write_mode="upsert"`. A batch that was committed just before a crash is then written again harmlessly on resume.
 - **Streaming reads from PostgreSQL:** `stream_records()`, async and sync, reads with a server-side cursor. `read()` and `transfer()` use it, so large results no longer have to fit in memory.
 - JSON columns accept dictionaries and lists on every SQL connector, and lists also work for PostgreSQL arrays.
+- **Named placeholders:** every SQL connector accepts `:name` placeholders filled from keyword arguments. The placeholders of each driver still work.
+- **SQL Server `bulk_insert()`** accepts records as dictionaries, like the other connectors. The form with separate columns and rows still works.
+- **SQL Server on Python 3.12 and 3.13.**
+- Rows of the async SQL Server `fetch_rows()` can be read with `async for` as well as `await`.
+- Documentation: a "When to use multids" page, complete transfer recipes, and a migration guide for the real releases. CI runs every Python example against real services.
+- Benchmarks for inserts and upserts on PostgreSQL, MySQL and SQL Server.
 
 ### Changed
 
@@ -20,6 +26,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `transfer()` without `resume=True` deletes an existing checkpoint file, and a damaged checkpoint raises `ValueError`. Previously the transfer silently started again from the first record.
 - Errors raised by the caller's own record source are no longer wrapped in a `ConnectorError` by the SQL connectors.
 - Sync PostgreSQL `write_records()` and `bulk_insert()` quote column names, like the async connector. Reserved words now work, but names must match the case used in the database.
+- `delete()` and `execute()` on PostgreSQL and SQL Server report the real number of rows.
+- `pyodbc` 5.0.1 and `aioodbc` 0.5 or newer are required for SQL Server.
+- OpenSearch `upsert()` needs a document id: from `conflict_columns`, `_id` or `id`. A record without one raises `ValueError`.
+- MySQL upserts send up to 1,000 rows per statement and are much faster.
 - The Athena connector is labelled experimental, because it is not tested against AWS in CI.
 
 ### Fixed
@@ -32,8 +42,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Concurrent transfers:** after an error, other batches no longer keep writing in the background.
 - Async PostgreSQL accepts `schema.table` names in bulk writes.
 - SQL Server `TIME` values keep their fractional seconds, which the driver dropped silently.
+- **OpenSearch duplicates:** `upsert()` never sent a document id, so each call added new documents. Retried bulk requests could also index a document twice.
+- OpenSearch `discover_schema()` always returned an empty schema. Transfers now convert values such as MySQL's `0` and `1` for boolean fields.
+- OpenSearch accepts decimals, dates and binary values, and `bulk_write()` counts documents instead of requests.
 - MySQL errors about invalid values are reported as `ConnectorDataError` instead of `ConnectorConnectionError`, so they are no longer retried.
 - Async PostgreSQL and SQL Server no longer open several pools when their first operations start at the same time.
+
+### Deprecated
+
+- `ConflictResolution.CUSTOM`, which no connector ever supported, will be removed in 2.0.
 
 ## [1.3.0] - 2026-12-25
 

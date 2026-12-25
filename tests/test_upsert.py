@@ -427,7 +427,7 @@ def test_sync_mssql_upsert_updates_existing_row(mssql):
     connector, conn = mssql(existing=1)
     result = connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"])
     assert result.items_written == 1
-    assert conn.cursor().executed == [("UPDATE users SET name = ? WHERE id = ?", ["a", 1])]
+    assert conn.cursor().executed == [("UPDATE users SET [name] = ? WHERE [id] = ?", ["a", 1])]
     assert conn.committed
 
 
@@ -438,13 +438,13 @@ def test_sync_mssql_upsert_inserts_missing_row(mssql, resolution):
         "users", [{"id": 1, "name": "a"}], conflict_columns=["id"], conflict_resolution=resolution
     )
     assert result.items_written == 1
-    assert conn.cursor().executed[-1] == ("INSERT INTO users (id, name) VALUES (?, ?)", [1, "a"])
+    assert conn.cursor().executed[-1] == ("INSERT INTO users ([id], [name]) VALUES (?, ?)", [1, "a"])
 
 
 def test_sync_mssql_upsert_skip_keeps_existing_values(mssql):
     connector, conn = mssql(existing=1)
     connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"], conflict_resolution="skip")
-    assert conn.cursor().executed[0][0] == "UPDATE users SET name = ISNULL(name, ?) WHERE id = ?"
+    assert conn.cursor().executed[0][0] == "UPDATE users SET [name] = ISNULL([name], ?) WHERE [id] = ?"
 
 
 def test_sync_mssql_upsert_rolls_back_on_error(mssql):
@@ -459,8 +459,8 @@ def test_sync_mssql_upsert_writes_only_the_fields_each_record_contains(mssql):
     connector, conn = mssql(existing=1)
     connector.upsert("users", [{"id": 1, "name": "a"}, {"id": 2, "qty": 5}], conflict_columns=["id"])
     assert conn.cursor().executed == [
-        ("UPDATE users SET name = ? WHERE id = ?", ["a", 1]),
-        ("UPDATE users SET qty = ? WHERE id = ?", [5, 2]),
+        ("UPDATE users SET [name] = ? WHERE [id] = ?", ["a", 1]),
+        ("UPDATE users SET [qty] = ? WHERE [id] = ?", [5, 2]),
     ]
 
 

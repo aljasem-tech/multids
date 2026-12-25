@@ -35,7 +35,7 @@ step when changing behaviour.
 - **`LocalConnector`**: File I/O using `aiofiles` with a 64 KiB default read chunk size
 - **`SQLConnectorBase`** / **`MySQLConnector`**: Bulk operations via SQLAlchemy 2.0
 - **`PostgreSQLConnector`**: Uses `asyncpg` directly, with COPY-based bulk inserts (sync: `psycopg2`)
-- **`MSSQLConnector`**: Uses `aioodbc` directly (sync: `pyodbc`); the drivers install only on Python < 3.12
+- **`MSSQLConnector`**: Uses `aioodbc` directly (sync: `pyodbc`)
 - **`OpenSearchConnector`**: Bulk indexing, scroll-based search, retry logic
 - **`AthenaConnector`**: Query execution via AWS Athena
 

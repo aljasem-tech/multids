@@ -59,8 +59,8 @@ Verified in the wheel:
 
 ## Remaining Phase 5 items (pre-1.0)
 
-- [ ] Execute representative README and documentation examples in CI (beyond syntax-only validation).
+- [x] Execute representative README and documentation examples in CI (beyond syntax-only validation).
 - [ ] Test minimal installs, each extra, wheels, and source distributions in clean virtual environments.
-- [ ] Commit a regenerated `poetry.lock`.
-- [ ] Publish a support matrix and compatibility policy; finalize migration / deprecation guidance.
+- [x] Commit a regenerated `poetry.lock`.
+- [x] Publish a support matrix and compatibility policy; finalize migration / deprecation guidance.
 - [ ] Build and publish only from a protected version tag, with artifact checks, changelog verification, and dependency / security scanning (`pip-audit`).

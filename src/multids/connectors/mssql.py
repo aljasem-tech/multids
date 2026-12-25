@@ -1,14 +1,42 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import (
+    Any,
+    AsyncIterable,
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Dict,
+    Generator,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+)
 
-from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+    check_conflict_resolution,
+)
 from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import BatchTimeout, RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_mssql_param
+from ..schema import (
+    group_by_columns,
+    map_sql_type,
+    rows_by_columns,
+    split_bulk_insert_args,
+    split_table_name,
+    to_mssql_param,
+)
+from ..sql_params import QMARK, bind_params
 from ..telemetry import Telemetry
 
 _BACKEND = "mssql"
@@ -18,8 +46,23 @@ def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
 
 
-def _params(params: Sequence[Any] | None) -> list[Any]:
-    return [to_mssql_param(value) for value in params or ()]
+def _bind(sql: str, params: Sequence[Any] | Mapping[str, Any] | None, named: Mapping[str, Any]) -> tuple[str, list]:
+    sql, values = bind_params(sql, params, named, QMARK)
+    return sql, [to_mssql_param(value) for value in values]
+
+
+class _Rows:
+    """Query result that supports both ``async for`` and ``await``."""
+
+    def __init__(self, load: Callable[[], Coroutine[Any, Any, List[Dict[str, Any]]]]):
+        self._load = load
+
+    def __await__(self) -> Generator[Any, None, List[Dict[str, Any]]]:
+        return self._load().__await__()
+
+    async def __aiter__(self) -> AsyncIterator[Dict[str, Any]]:
+        for row in await self._load():
+            yield row
 
 
 class MSSQLConnector(AsyncConnectorContext, Connector):
@@ -135,16 +178,19 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         except Exception:
             return False
 
-    async def execute(self, sql: str, params: Optional[Sequence[Any]] = None) -> WriteResult:
+    async def execute(
+        self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> WriteResult:
+        bound = _bind(sql, params, named)
         await self._ensure_pool()
 
         async def run() -> WriteResult:
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute(sql, _params(params))
+                        await cur.execute(*bound)
                         rowcount = getattr(cur, "rowcount", -1)
-                        return WriteResult(items_written=rowcount if rowcount and rowcount > 0 else 1)
+                        return WriteResult(items_written=1 if rowcount is None or rowcount < 0 else rowcount)
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:
@@ -161,17 +207,27 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             retry_if=_is_connection_error,
         )
 
-    async def execute_statement(self, statement: str, params: Optional[Sequence[Any]] = None) -> WriteResult:
-        return await self.execute(statement, params)
+    async def execute_statement(
+        self, statement: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> WriteResult:
+        return await self.execute(statement, params, **named)
 
-    async def fetch_rows(self, sql: str, params: Optional[Sequence[Any]] = None) -> List[Dict[str, Any]]:
+    def fetch_rows(self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any) -> _Rows:
+        """Return rows as dictionaries, with ``async for`` or ``await`` (which gives a list).
+
+        All rows are loaded before the first one is returned. Use
+        :meth:`fetch_iter` for large results.
+        """
+        return _Rows(lambda: self._load_rows(_bind(sql, params, named)))
+
+    async def _load_rows(self, bound: tuple[str, list]) -> List[Dict[str, Any]]:
         await self._ensure_pool()
 
         async def run() -> List[Dict[str, Any]]:
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute(sql, _params(params))
+                        await cur.execute(*bound)
                         cols = [c[0] for c in cur.description]
                         rows = []
                         async for r in cur:
@@ -193,12 +249,16 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             retry_if=_is_connection_error,
         )
 
-    async def fetch_iter(self, sql: str, params: Optional[Sequence[Any]] = None) -> AsyncIterator[Dict[str, Any]]:
+    async def fetch_iter(
+        self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> AsyncIterator[Dict[str, Any]]:
+        """Stream rows as dictionaries."""
+        bound = _bind(sql, params, named)
         await self._ensure_pool()
         try:
             async with self._pool.acquire() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute(sql, _params(params))
+                    await cur.execute(*bound)
                     cols = [c[0] for c in cur.description]
                     async for r in cur:
                         yield {k: v for k, v in zip(cols, r)}
@@ -211,15 +271,33 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
     stream_records = fetch_iter
 
-    async def bulk_insert(
-        self, table: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], batch_size: int = 1000
-    ) -> None:
-        """
-        Bulk insert rows into a table using executemany in batches.
+    @staticmethod
+    def _quote_identifier(name: str) -> str:
+        """Quote a column name with brackets. Names that already have them are kept."""
+        return name if name.startswith("[") and name.endswith("]") else "[" + name.replace("]", "]]") + "]"
 
-        Note: For very large bulk loads consider using bcp / BULK INSERT or SSIS outside of Python.
+    async def bulk_insert(
+        self,
+        table: str,
+        rows: Iterable[Mapping[str, Any]] | Sequence[str],
+        *args: Any,
+        chunk_size: int = 1000,
+        **kwargs: Any,
+    ) -> BulkWriteResult:
+        """Insert mapping rows in batches of ``chunk_size``, all in a single transaction.
+
+        Each row is written with only the fields it contains, as with the other
+        SQL connectors: ``bulk_insert("users", [{"id": 1, "name": "a"}])``.
+
+        The older form with separate column names also works:
+        ``bulk_insert("users", ["id", "name"], [[1, "a"]], batch_size=1000)``.
         """
-        await self._insert_batches(table, rows, batch_size, lambda batch: [(columns, batch)])
+        columns, values, size = split_bulk_insert_args(rows, args, kwargs, chunk_size)
+        if columns is None:
+            written = await self._insert_batches(table, values, size, rows_by_columns)
+        else:
+            written = await self._insert_batches(table, values, size, lambda batch: [(columns, batch)])
+        return BulkWriteResult(items_written=written)
 
     async def _insert_batches(
         self,
@@ -246,7 +324,8 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                             async for batch in timeout.batches(records, batch_size):
                                 for columns, rows in group(batch):
                                     placeholders = ",".join("?" for _ in columns)
-                                    sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
+                                    names = ",".join(map(self._quote_identifier, columns))
+                                    sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
                                     await cur.executemany(
                                         sql, [tuple(to_mssql_param(value) for value in row) for row in rows]
                                     )
@@ -306,10 +385,12 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
     async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
-        where = kwargs.pop("where", "id = ?")
-        params = kwargs.pop("params", (id,))
-        await self.execute(f"DELETE FROM {target} WHERE {where}", params)
-        return WriteResult(items_written=1)
+        where = kwargs.pop("where", "id = :id")
+        params = kwargs.pop("params", None)
+        if params is None and "?" in where:
+            params = (id,)
+        named = {} if params else {"id": id}
+        return await self.execute(f"DELETE FROM {target} WHERE {where}", params, **named)
 
     async def upsert(  # noqa: C901
         self,
@@ -338,8 +419,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = [dict(record) for record in records]
         if not records_list:
@@ -361,15 +441,17 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                         for cols, rows in groups:
                             key_cols = conflict_columns or cols
                             non_key_cols = [c for c in cols if c not in key_cols]
-                            pk_eq = " AND ".join(f"{c} = ?" for c in key_cols)
+                            pk_eq = " AND ".join(f"{self._quote_identifier(c)} = ?" for c in key_cols)
                             if conflict_resolution == "skip":
                                 # Only fill columns that are NULL in the existing row.
-                                set_clause = ", ".join(f"{c} = ISNULL({c}, ?)" for c in non_key_cols)
+                                set_clause = ", ".join(
+                                    f"{c} = ISNULL({c}, ?)" for c in map(self._quote_identifier, non_key_cols)
+                                )
                             else:
-                                set_clause = ", ".join(f"{c} = ?" for c in non_key_cols)
+                                set_clause = ", ".join(f"{self._quote_identifier(c)} = ?" for c in non_key_cols)
                             # With only key columns there is nothing to update on conflict.
                             insert_only = upsert_mode == "ignore" or not non_key_cols
-                            insert_cols = ", ".join(cols)
+                            insert_cols = ", ".join(map(self._quote_identifier, cols))
                             insert_placeholders = ", ".join("?" for _ in cols)
 
                             for record in rows:

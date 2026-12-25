@@ -56,7 +56,7 @@ pip install 'multids[all]'
 ```
 
 > **SQL Server note:** the `sqlserver` extra requires an ODBC driver on your system (e.g. *ODBC Driver 18 for SQL
-> Server*). It is not available on Python 3.12+ because `pyodbc` does not publish wheels for those versions.
+> Server*).
 
 ---
 
@@ -293,8 +293,8 @@ async def main():
     result = await pg.bulk_insert("users", rows)
     print(f"Inserted {result.items_written} rows via COPY")
 
-    # $1-style placeholders are filled from keyword arguments, in order
-    async for row in pg.fetch_rows("SELECT * FROM users WHERE id > $1", min_id=100):
+    # :name placeholders work on every SQL connector
+    async for row in pg.fetch_rows("SELECT * FROM users WHERE id > :min_id", min_id=100):
         print(row)
 
     await pg.close()
@@ -310,7 +310,7 @@ from multids.connectors.sync.postgres import SyncPostgreSQLConnector
 
 pg = SyncPostgreSQLConnector("postgresql://user:pass@localhost:5432/db")
 pg.bulk_insert("users", [{"id": 1, "name": "alice"}])
-rows = list(pg.fetch_rows("SELECT * FROM users WHERE id > %s", (0,)))
+rows = list(pg.fetch_rows("SELECT * FROM users WHERE id > :min_id", min_id=0))
 pg.close()
 ```
 
@@ -417,7 +417,9 @@ async def main():
 asyncio.run(main())
 ```
 
-See [docs/workflows.md](docs/workflows.md) for record transforms, batching, and checkpoints.
+To copy tables between databases, with type conversion and resume, see the complete programs in
+[docs/recipes.md](docs/recipes.md). For record transforms, batching, and checkpoints, see
+[docs/workflows.md](docs/workflows.md).
 
 ---
 
@@ -438,11 +440,14 @@ multids validate workflow.json
 | Guide              | Description                                              |
 |--------------------|----------------------------------------------------------|
 | [Quickstart](docs/quickstart.md)           | Install and run your first connector             |
+| [When to use multids](docs/when-to-use.md) | Good fits, poor fits, and alternatives            |
+| [Transfer recipes](docs/recipes.md)        | Complete programs for common transfers            |
 | [Usage](docs/usage.md)                     | Patterns for every backend, sync and async        |
 | [API reference](docs/api.md)               | Method signatures, errors, contracts              |
 | [Data workflows](docs/workflows.md)        | Copy, transform, and batch between connectors     |
 | [Reliability](docs/observability.md)       | Retries, timeouts, telemetry, error handling      |
 | [Support matrix](docs/support.md)          | Python versions, extras, CI coverage              |
+| [Migration guide](docs/migration.md)       | What to check when you upgrade                    |
 
 ---
 

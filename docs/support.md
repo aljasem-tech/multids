@@ -16,7 +16,7 @@ removal.
 | Athena (experimental) | Yes | Yes | `s3` / `sync`    | `Async/SyncRecordReader`                                               | Read-only; requires AWS credentials and an output location. |
 | MySQL       | Yes   | Yes  | `mysql` / `sync` | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses SQLAlchemy plus asyncmy or PyMySQL.                 |
 | PostgreSQL  | Yes   | Yes  | `postgres`       | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses asyncpg (async) / psycopg2 (sync); native COPY bulk insert. |
-| SQL Server  | Yes   | Yes  | `sqlserver`      | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Requires an OS ODBC driver; unavailable on Python 3.12+. |
+| SQL Server  | Yes   | Yes  | `sqlserver`      | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Requires an OS ODBC driver.                              |
 
 Athena is **experimental**: its unit tests use a fake client, and it is not tested against AWS in CI. All other
 connectors are tested against a real service on every change.
@@ -52,9 +52,10 @@ services:
 | S3         | MinIO (S3-compatible)                     | 3.11–3.13       | Auth, Unicode, multipart, pagination, cleanup, resume |
 | MySQL      | `mysql:8.0` container                     | 3.11–3.13       | Unicode, pagination, large streams, failure recovery |
 | PostgreSQL | `postgres:16` container                    | 3.11–3.13       | Unicode, COPY bulk insert, NULL handling, streaming |
-| SQL Server | `mssql/server:2022-latest` container      | 3.11            | ODBC driver installed in CI; pyodbc is <3.12 only |
+| SQL Server | `mssql/server:2022-latest` container      | 3.11–3.13       | ODBC driver installed in CI              |
 | OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.13       | Bulk, scroll pagination, large loads, failure recovery |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
+| Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs |
 | Athena     | AWS (repository secrets)                  | 3.11            | Opt-in; skips when secrets are absent     |
 
 Integration tests live in `tests/integration/` and are marked `real_integration`.

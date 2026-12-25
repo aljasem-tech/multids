@@ -3,12 +3,20 @@ from __future__ import annotations
 import asyncio
 from typing import Any, AsyncIterator, Iterable, Mapping
 
-from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
+from ..contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+    check_conflict_resolution,
+)
 from ..error_mapping import map_postgres_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import BatchTimeout, RetryConfig, run_operation
 from ..schema import dump_json, group_by_columns, map_sql_type, split_table_name
+from ..sql_params import NUMERIC, bind_params
 from ..telemetry import Telemetry
 
 try:
@@ -73,15 +81,16 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
     ``bulk_insert``, ``write_records``) plus a native COPY-style bulk insert
     via :meth:`copy_records_to_table` for high-throughput ingestion.
 
-    Parameters are positional (``$1``, ``$2``, ...) as expected by asyncpg.
-    Pass them as keyword arguments in the same order they appear in the query.
+    Queries can use ``:name`` placeholders, like every multids SQL connector,
+    or asyncpg's ``$1``, ``$2``, ... Pass values as keyword arguments; for
+    ``$1`` they must be in the same order as in the query.
 
     Example::
 
         conn = PostgreSQLConnector("postgresql://user:pass@localhost:5432/db")
         rows = [{"id": 1, "name": "alice"}]
         await conn.bulk_insert("users", rows)          # uses COPY internally
-        async for row in conn.fetch_rows("SELECT * FROM users WHERE id > $1", min_id=0):
+        async for row in conn.fetch_rows("SELECT * FROM users WHERE id > :min_id", min_id=0):
             print(row)
         await conn.close()
     """
@@ -137,14 +146,16 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         :meth:`stream_records` for large results.
 
         asyncpg uses ``$1``, ``$2`` ... placeholders. Pass parameters as
-        keyword arguments in the same order they appear in the query.
+        keyword arguments in the same order they appear in the query, or use
+        ``:name`` placeholders, which are filled by name.
         """
+        query, values = bind_params(query, None, params, NUMERIC)
 
         async def run() -> list:
             try:
                 pool = await self._get_pool()
                 async with pool.acquire() as conn:
-                    return await conn.fetch(query, *params.values())
+                    return await conn.fetch(query, *values)
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:
@@ -169,6 +180,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         Only a few rows are held in memory. A connection stays in use until the
         iterator is finished or closed. Parameters work as in :meth:`fetch_rows`.
         """
+        query, values = bind_params(query, None, params, NUMERIC)
 
         async def acquire() -> tuple[Any, Any]:
             try:
@@ -191,7 +203,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         )
         try:
             async with conn.transaction():
-                async for row in conn.cursor(query, *params.values(), prefetch=_PREFETCH_ROWS):
+                async for row in conn.cursor(query, *values, prefetch=_PREFETCH_ROWS):
                     yield dict(row)
         except asyncio.CancelledError:
             raise
@@ -201,14 +213,18 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             await pool.release(conn)
 
     async def execute(self, statement: str, /, **params: Any) -> WriteResult:
-        """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows."""
+        """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows.
+
+        Parameters work as in :meth:`fetch_rows`.
+        """
+        statement, values = bind_params(statement, None, params, NUMERIC)
 
         async def run() -> WriteResult:
             try:
                 pool = await self._get_pool()
                 async with pool.acquire() as conn:
                     async with conn.transaction():
-                        result = await conn.execute(statement, *params.values())
+                        result = await conn.execute(statement, *values)
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -357,9 +373,8 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
 
     async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
-        where = kwargs.pop("where", "id = $1")
-        await self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
-        return WriteResult(items_written=1)
+        where = kwargs.pop("where", "id = :id")
+        return await self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
     async def upsert(  # noqa: C901
         self,
@@ -391,8 +406,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = []
         async for record in _aiter(records):

@@ -1,11 +1,27 @@
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
-from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+    check_conflict_resolution,
+)
 from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_mssql_param, to_sql_param
+from ...schema import (
+    group_by_columns,
+    map_sql_type,
+    rows_by_columns,
+    split_bulk_insert_args,
+    split_table_name,
+    to_mssql_param,
+    to_sql_param,
+)
+from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
 
 try:
@@ -20,8 +36,9 @@ def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
 
 
-def _params(params: Sequence[Any] | None) -> list[Any]:
-    return [to_mssql_param(value) for value in params or ()]
+def _bind(sql: str, params: Sequence[Any] | Mapping[str, Any] | None, named: Mapping[str, Any]) -> tuple[str, list]:
+    sql, values = bind_params(sql, params, named, QMARK)
+    return sql, [to_mssql_param(value) for value in values]
 
 
 class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
@@ -135,24 +152,29 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         except Exception:
             return False
 
-    def execute(self, sql: str, params: Optional[Sequence[Any]] = None) -> None:
+    def execute(self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any) -> WriteResult:
+        """Execute a statement and report affected rows."""
+        bound = _bind(sql, params, named)
         if self._conn is None:
             self.connect()
 
-        def run() -> None:
+        def run() -> WriteResult:
             if self._conn is None:  # Lost during an earlier attempt.
                 self.connect()
             try:
                 cursor = self._conn.cursor()
-                cursor.execute(sql, _params(params))
+                cursor.execute(*bound)
+                rowcount = cursor.rowcount
                 self._conn.commit()
+                known = isinstance(rowcount, int) and rowcount >= 0
+                return WriteResult(items_written=rowcount if known else 1)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
                 self._rollback()
                 raise map_pyodbc_error(exc, operation="mssql.execute") from exc
 
-        run_operation_sync(
+        return run_operation_sync(
             run,
             config=self.retry_config,
             backend=_BACKEND,
@@ -161,19 +183,26 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             retry_if=_is_connection_error,
         )
 
-    def execute_statement(self, statement: str, params: Optional[Sequence[Any]] = None) -> WriteResult:
-        self.execute(statement, params)
-        return WriteResult(items_written=1)
+    def execute_statement(
+        self, statement: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> WriteResult:
+        return self.execute(statement, params, **named)
 
-    def fetch_rows(self, sql: str, params: Optional[Sequence[Any]] = None) -> List[Dict[str, Any]]:
-        return list(self.fetch_iter(sql, params))
+    def fetch_rows(
+        self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> List[Dict[str, Any]]:
+        return list(self.fetch_iter(sql, params, **named))
 
-    def fetch_iter(self, sql: str, params: Optional[Sequence[Any]] = None) -> Iterator[Dict[str, Any]]:
+    def fetch_iter(
+        self, sql: str, params: Sequence[Any] | Mapping[str, Any] | None = None, **named: Any
+    ) -> Iterator[Dict[str, Any]]:
+        """Stream rows as dictionaries."""
+        bound = _bind(sql, params, named)
         if self._conn is None:
             self.connect()
         try:
             cursor = self._conn.cursor()
-            cursor.execute(sql, _params(params))
+            cursor.execute(*bound)
 
             cols = [c[0] for c in cursor.description]
             for row in cursor:
@@ -188,13 +217,33 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
     stream_records = fetch_iter
 
+    @staticmethod
+    def _quote_identifier(name: str) -> str:
+        """Quote a column name with brackets. Names that already have them are kept."""
+        return name if name.startswith("[") and name.endswith("]") else "[" + name.replace("]", "]]") + "]"
+
     def bulk_insert(
-        self, table: str, columns: Sequence[str], rows: Sequence[Sequence[Any]], batch_size: int = 1000
-    ) -> None:
+        self,
+        table: str,
+        rows: Iterable[Mapping[str, Any]] | Sequence[str],
+        *args: Any,
+        chunk_size: int = 1000,
+        **kwargs: Any,
+    ) -> BulkWriteResult:
+        """Insert mapping rows in batches of ``chunk_size``, all in a single transaction.
+
+        Each row is written with only the fields it contains, as with the other
+        SQL connectors: ``bulk_insert("users", [{"id": 1, "name": "a"}])``.
+
+        The older form with separate column names also works:
+        ``bulk_insert("users", ["id", "name"], [[1, "a"]], batch_size=1000)``.
         """
-        Bulk insert rows using executemany.
-        """
-        self._insert_batches(table, rows, batch_size, lambda batch: [(columns, batch)])
+        columns, values, size = split_bulk_insert_args(rows, args, kwargs, chunk_size)
+        if columns is None:
+            written = self._insert_batches(table, values, size, rows_by_columns)
+        else:
+            written = self._insert_batches(table, values, size, lambda batch: [(columns, batch)])
+        return BulkWriteResult(items_written=written)
 
     def _insert_batches(
         self,
@@ -228,7 +277,8 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                 for batch in reader.batches(records, batch_size):
                     for columns, rows in group(batch):
                         placeholders = ",".join("?" for _ in columns)
-                        sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
+                        names = ",".join(map(self._quote_identifier, columns))
+                        sql = f"INSERT INTO {table} ({names}) VALUES ({placeholders})"
                         # fast_executemany keeps the fractions of time values, so to_sql_param is enough.
                         cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
                     written += len(batch)
@@ -280,9 +330,10 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
     def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
-        where = kwargs.pop("where", "id = ?")
-        self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
-        return WriteResult(items_written=1)
+        where = kwargs.pop("where", "id = :id")
+        if "?" in where:
+            return self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
+        return self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
     def upsert(  # noqa: C901
         self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
@@ -307,8 +358,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = [dict(record) for record in records]
         if not records_list:
@@ -334,15 +384,17 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                 for cols, rows in groups:
                     key_cols = conflict_columns or cols
                     non_key_cols = [c for c in cols if c not in key_cols]
-                    pk_eq = " AND ".join(f"{c} = ?" for c in key_cols)
+                    pk_eq = " AND ".join(f"{self._quote_identifier(c)} = ?" for c in key_cols)
                     if conflict_resolution == "skip":
                         # Only fill columns that are NULL in the existing row.
-                        set_clause = ", ".join(f"{c} = ISNULL({c}, ?)" for c in non_key_cols)
+                        set_clause = ", ".join(
+                            f"{c} = ISNULL({c}, ?)" for c in map(self._quote_identifier, non_key_cols)
+                        )
                     else:
-                        set_clause = ", ".join(f"{c} = ?" for c in non_key_cols)
+                        set_clause = ", ".join(f"{self._quote_identifier(c)} = ?" for c in non_key_cols)
                     # With only key columns there is nothing to update on conflict.
                     insert_only = upsert_mode == "ignore" or not non_key_cols
-                    insert_cols = ", ".join(cols)
+                    insert_cols = ", ".join(map(self._quote_identifier, cols))
                     insert_placeholders = ", ".join("?" for _ in cols)
 
                     for record in rows:

@@ -232,6 +232,25 @@ def rows_by_columns(records: Iterable[Mapping[str, Any]]) -> list[tuple[list[str
     ]
 
 
+def split_bulk_insert_args(
+    rows: Any, args: tuple[Any, ...], kwargs: dict[str, Any], chunk_size: int
+) -> tuple[list[str] | None, Any, int]:
+    """Read both call forms of the SQL Server ``bulk_insert``.
+
+    Returns ``(columns, rows, batch size)``. ``columns`` is None for mapping rows.
+    """
+    options = dict(kwargs)
+    columns = options.pop("columns", None)
+    size = options.pop("batch_size", chunk_size)
+    if options:
+        raise TypeError(f"unexpected kwargs: {list(options)}")
+    if columns is not None:
+        return list(columns), rows, args[0] if args else size
+    if args and not isinstance(args[0], int):
+        return list(rows), args[0], args[1] if len(args) > 1 else size
+    return None, rows, args[0] if args else size
+
+
 def split_table_name(target: str, default_schema: str | None = None) -> tuple[str | None, str]:
     """Split ``schema.table`` into its parts, using ``default_schema`` when unqualified."""
     schema, _, table = target.rpartition(".")
@@ -505,6 +524,60 @@ def dump_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=_json_default)
 
 
+def _document_default(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return int(value) if value.is_finite() and value == value.to_integral_value() else float(value)
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return base64.b64encode(bytes(value)).decode("ascii")
+    return _json_default(value)
+
+
+def dump_document(value: Any) -> str:
+    """Serialize a document for OpenSearch, including the value types SQL drivers return."""
+    return json.dumps(value, ensure_ascii=False, default=_document_default)
+
+
+def split_document_id(record: Mapping[str, Any], columns: Iterable[str] | None = None) -> tuple[str, dict[str, Any]]:
+    """Return the OpenSearch ``_id`` of a record and the document to store.
+
+    The id comes from ``columns``, or else from the record's ``_id`` or ``id``.
+    ``_id`` is metadata and is not part of the stored document.
+    """
+    document = dict(record)
+    if columns:
+        names = list(columns)
+    else:
+        names = ["_id"] if document.get("_id") is not None else ["id"]
+    values = [document.get(name) for name in names]
+    if any(value is None for value in values):
+        raise ValueError(f"an OpenSearch upsert needs a value for {', '.join(names)} in every record")
+    document.pop("_id", None)
+    return str(values[0]) if len(values) == 1 else dump_json(values), document
+
+
+def bulk_index_lines(
+    document: Mapping[str, Any],
+    index: str,
+    id_field: str | None = None,
+    routing_field: str | None = None,
+    split_id: Callable[[Mapping[str, Any]], tuple[str, dict[str, Any]]] | None = None,
+) -> tuple[str, str]:
+    """Return the action line and the document line of one document in a bulk request."""
+    action: dict[str, Any] = {"_index": index}
+    if split_id is not None:
+        action["_id"], document = split_id(document)
+    if id_field and id_field in document:
+        action["_id"] = document[id_field]
+    if routing_field and routing_field in document:
+        action["routing"] = document[routing_field]
+    return json.dumps({"index": action}, ensure_ascii=False), dump_document(document)
+
+
+def random_document_id(document: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Return a new random ``_id`` and the document, so that a retried request does not add the document twice."""
+    return uuid.uuid4().hex, dict(document)
+
+
 def to_sql_param(value: Any) -> Any:
     """Convert a value that SQL drivers do not accept; return every other value unchanged.
 
@@ -677,6 +750,9 @@ def _coerce_value(multids_type: str, value: Any, *, native_type: str | None = No
     """
     if value is None:
         return None
+    if backend == "opensearch" and multids_type == "string":
+        # Text fields accept numbers and lists; a list must not become one text.
+        return value
     coercer = _COERCERS.get(multids_type)
     if coercer is None:
         return value

@@ -3,6 +3,9 @@
 `multids.workflows` provides the small amount of orchestration needed to make connectors useful together. It does not
 create or close connectors; callers retain ownership of their lifecycle and credentials.
 
+The shorter examples below use `local`, `s3`, `mysql`, `postgres` and `opensearch` for connectors that already exist. For
+complete programs, see [Transfer recipes](recipes.md).
+
 ## Copy an object without buffering it
 
 `copy_stream` passes the source byte stream straight into the destination writer. `source_args` and `destination_args`
@@ -133,6 +136,7 @@ A damaged checkpoint file raises `ValueError` instead of silently starting again
 - Dates and times are converted to UTC when only one side stores a UTC offset. A time without an offset is taken as UTC.
 - JSON columns accept dictionaries and lists. MySQL, SQL Server and async PostgreSQL return JSON as text; sync
   PostgreSQL returns Python objects.
+- OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.
 
 ## Large writes
 
@@ -161,9 +165,13 @@ result after each chunk/batch. Use it to persist a resume offset for your own de
 ```python
 from multids.workflows import copy_records
 
+async def write_batch(batch):
+    ...  # write the batch to its destination
+
 async def save_offset(result):
     ...  # persist result.records_copied somewhere durable
 
+records = ({"id": number} for number in range(2_000))
 summary = await copy_records(records, write_batch, batch_size=500, checkpoint=save_offset)
 ```
 

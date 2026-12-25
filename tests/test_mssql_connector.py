@@ -109,7 +109,7 @@ async def test_write_records_groups_records_by_their_fields():
 
     assert result.items_written == 4
     assert cur.executemany_calls == [
-        ("INSERT INTO tbl (id,a) VALUES (?,?)", [(1, "x"), (2, "y")]),
-        ("INSERT INTO tbl (id,b) VALUES (?,?)", [(3, "z")]),
-        ("INSERT INTO tbl (id) VALUES (?)", [(4,)]),
+        ("INSERT INTO tbl ([id],[a]) VALUES (?,?)", [(1, "x"), (2, "y")]),
+        ("INSERT INTO tbl ([id],[b]) VALUES (?,?)", [(3, "z")]),
+        ("INSERT INTO tbl ([id]) VALUES (?)", [(4,)]),
     ]

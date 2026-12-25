@@ -146,9 +146,9 @@ def test_mssql_write_records_groups_records_in_one_transaction(mock_pyodbc):
 
     assert result.items_written == 3
     assert [call.args for call in cursor.executemany.call_args_list] == [
-        ("INSERT INTO tbl (id,a) VALUES (?,?)", [(1, "x")]),
-        ("INSERT INTO tbl (id,b) VALUES (?,?)", [(2, "y")]),
-        ("INSERT INTO tbl (id) VALUES (?)", [(3,)]),
+        ("INSERT INTO tbl ([id],[a]) VALUES (?,?)", [(1, "x")]),
+        ("INSERT INTO tbl ([id],[b]) VALUES (?,?)", [(2, "y")]),
+        ("INSERT INTO tbl ([id]) VALUES (?)", [(3,)]),
     ]
     conn.commit.assert_called_once_with()
 

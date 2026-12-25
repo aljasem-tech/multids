@@ -215,10 +215,22 @@ class ConflictResolution(str, Enum):
     """How to resolve field-level conflicts when updating an existing record.
 
     ``LATEST_WINS``: the incoming record's values overwrite existing values.
-    ``CUSTOM``: a caller-supplied callback resolves the conflict.
     ``SKIP``: do not modify fields that already have a value on conflict.
+    ``CUSTOM``: deprecated. No connector ever supported it, and it will be
+    removed in 2.0. Resolve conflicts before writing instead.
     """
 
     LATEST_WINS = "latest_wins"
     CUSTOM = "custom"
     SKIP = "skip"
+
+
+def check_conflict_resolution(value: str) -> None:
+    """Raise ``ValueError`` when a connector cannot apply the conflict resolution."""
+    if value == ConflictResolution.CUSTOM:
+        raise ValueError(
+            "conflict_resolution 'custom' is deprecated and not supported; "
+            "read the existing records and resolve conflicts before writing"
+        )
+    if value not in (ConflictResolution.LATEST_WINS, ConflictResolution.SKIP):
+        raise ValueError(f"invalid conflict_resolution: {value!r}")

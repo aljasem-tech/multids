@@ -117,10 +117,18 @@ MySQLConnector(url, *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, time
 
 | Method                                              | Description                              |
 |-----------------------------------------------------|------------------------------------------|
-| `execute(statement)`                                | Run a statement; returns `WriteResult`   |
-| `fetch_rows(query)`                                 | Fetch rows as dicts                      |
+| `execute(statement, **params)`                      | Run a statement; returns `WriteResult`   |
+| `fetch_rows(query, **params)`                       | Fetch rows as dicts                      |
 | `bulk_insert(table, rows, chunk_size=1000)`         | Bulk insert; returns `BulkWriteResult`   |
 | `stream_records(query)` / `write_records(table, records)` | Record-reader/writer contract     |
+
+### PostgreSQLConnector (async)
+
+```text
+PostgreSQLConnector(dsn, ...)
+```
+
+It has the methods of `MySQLConnector`. `bulk_insert` and `write_records` use COPY.
 
 ### MSSQLConnector (async)
 
@@ -131,9 +139,33 @@ MSSQLConnector(dsn_or_url, *, max_retries=3, ..., telemetry=None)
 | Method              | Description                          |
 |---------------------|--------------------------------------|
 | `connect_pool()`    | Create the ODBC connection pool      |
-| `fetch_rows(query)` | Fetch rows as dicts                  |
-| `execute(statement)`| Run a statement                      |
+| `fetch_rows(query, **params)` | Fetch rows as dicts; use `await` or `async for` |
+| `execute(statement, **params)` | Run a statement; returns `WriteResult` |
+| `bulk_insert(table, rows, chunk_size=1000)` | Bulk insert; returns `BulkWriteResult` |
+| `stream_records(query)` / `write_records(table, records)` | Record-reader/writer contract |
 | `close()`           | Close the pool                       |
+
+### Query parameters
+
+Every SQL connector accepts `:name` placeholders, filled from keyword arguments of the same name:
+
+```python
+async for row in postgres.fetch_rows("SELECT * FROM orders WHERE id > :min_id", min_id=2):
+    print(row)
+```
+
+Always pass values this way instead of formatting them into the query. The placeholders of each driver still work:
+
+| Connector              | Driver style   | Values                                     |
+|------------------------|----------------|--------------------------------------------|
+| PostgreSQL (async)     | `$1`           | Keyword arguments, in the order of the query |
+| PostgreSQL (sync)      | `%s`, `%(name)s` | A sequence or mapping as second argument |
+| SQL Server             | `?`            | A sequence as second argument              |
+
+### Upsert
+
+`upsert(target, records, conflict_columns=[...])` inserts new records and updates existing ones. Without
+`conflict_columns`, the primary key of the table is used; OpenSearch uses `_id` or `id`.
 
 ### AthenaConnector (async, read-only)
 
@@ -153,11 +185,13 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 |-------------------------|-----------------------|
 | `SyncLocalConnector`    | `LocalConnector`      |
 | `SyncS3Connector`       | `S3Connector`         |
+| `SyncOpenSearchConnector` | `OpenSearchConnector` |
+| `SyncPostgreSQLConnector` | `PostgreSQLConnector` |
 | `SyncMySQLConnector`    | `MySQLConnector`      |
 | `SyncMSSQLConnector`    | `MSSQLConnector`      |
 | `SyncAthenaConnector`   | `AthenaConnector`     |
 
-OpenSearch has no sync variant.
+
 
 ## Workflows
 
@@ -170,12 +204,15 @@ OpenSearch has no sync variant.
 | `map_records(records, fn, concurrency=N)`     | Transform records (sync or async fn), order-preserving         |
 | `filter_records(records, predicate)`          | Filter records                                                 |
 | `batch_records(records, size=N)`              | Group records into batches                                     |
+| `transfer(source, destination, ...)`          | Copy records with type conversion, checkpoints and resume      |
+| `stream_transfer(source, destination, ...)`   | Like `transfer`, but yields the progress after each batch      |
 
 ## Telemetry
 
 `multids.telemetry.Telemetry` provides structured events. Inject it into any connector via `telemetry=`:
 
 ```python
+from multids.connectors.s3 import S3Connector
 from multids.telemetry import Telemetry, TelemetryEvent
 
 def tracer(event: TelemetryEvent) -> None:

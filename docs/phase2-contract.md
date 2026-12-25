@@ -42,7 +42,8 @@ Idempotency determines whether a workflow may safely replay an operation after a
 | `execute` (UPDATE/DELETE) | **Conditionally** | Idempotent if the predicate is stable and the new value is absolute (not relative). |
 | `execute_statement` (DDL) | **Conditionally** | `CREATE TABLE IF NOT EXISTS` is idempotent; bare `CREATE TABLE` is not. |
 | `bulk_insert` / `write_records` | **No** | Replaying the same batch duplicates rows. Requires an upsert or dedup key. |
-| `bulk_index` (OpenSearch) | **Yes, if `id` is set** | Same `_id` overwrites; without `_id` it duplicates. |
+| `bulk_index` (OpenSearch) | **Within one call** | Each document gets an id before it is sent, so a retried request adds nothing twice. A second call does. |
+| `upsert` | **Yes** | The same key updates the same row or document. |
 | `Athena` query execution | **Yes** | Queries are read-only; re-running is safe (cost aside). |
 
 **Rule:** workflows must document which idempotency class their destination falls into, and `copy_records` /

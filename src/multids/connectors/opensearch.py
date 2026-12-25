@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from typing import Any, AsyncIterable, AsyncIterator, Dict, Iterable, List, Mapping, Optional, cast
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, cast
 
 from ..contracts import (
     BulkWriteResult,
@@ -13,11 +12,12 @@ from ..contracts import (
     SchemaDescription,
     SchemaField,
     WriteResult,
+    check_conflict_resolution,
 )
 from ..errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
-from ..schema import map_opensearch_type
+from ..schema import bulk_index_lines, dump_document, map_opensearch_type, random_document_id, split_document_id
 from ..telemetry import Telemetry
 
 logger = logging.getLogger("multids.connectors.opensearch")
@@ -208,6 +208,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         id_field: Optional[str] = None,
         routing_field: Optional[str] = None,
         chunk_size: int = 500,
+        split_id: Optional[Callable[[Mapping[str, Any]], tuple[str, Dict[str, Any]]]] = None,
     ) -> AsyncIterator[str]:
         """
         Build NDJSON chunks for the bulk API from docs.
@@ -223,14 +224,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
             out: List[str] = []
             cnt = 0
             async for doc in async_iter:
-                action: Dict[str, Any] = {"index": {"_index": index}}
-                if id_field and id_field in doc:
-                    action["index"]["_id"] = doc[id_field]
-                if routing_field and routing_field in doc:
-                    action["index"]["routing"] = doc[routing_field]
-
-                out.append(json.dumps(action, ensure_ascii=False))
-                out.append(json.dumps(doc, ensure_ascii=False))
+                out.extend(bulk_index_lines(doc, index, id_field, routing_field, split_id))
                 cnt += 1
                 if cnt >= chunk_size:
                     yield "\n".join(out) + "\n"
@@ -398,7 +392,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         headers = self._auth_headers()
         # Use explicit json dumps with ensure_ascii=False for unicode support
         headers.setdefault("Content-Type", "application/json")
-        body = json.dumps(doc, ensure_ascii=False)
+        body = dump_document(doc)
 
         if id is None:
             r = await self._request("POST", f"/{index}/_doc", content=body, headers=headers, **self._auth_kwargs())
@@ -413,45 +407,28 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         docs: Iterable[Dict[str, Any]] | AsyncIterator[Dict[str, Any]],
         chunk_size: int = 500,
         refresh: bool = False,
+        split_id: Optional[Callable[[Mapping[str, Any]], tuple[str, Dict[str, Any]]]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Bulk index documents using the `_bulk` API.
 
         Accepts either a synchronous iterable or an async iterator of documents.
         Returns list of responses from each bulk request.
+
+        Every call adds new documents; use :meth:`upsert` to replace existing
+        ones. ``split_id`` can return the ``_id`` and the body of a document.
+        Otherwise each document gets a random id, so that a retried request
+        does not index it twice.
         """
         headers = self._auth_headers()
         headers.setdefault("Content-Type", "application/x-ndjson")
 
-        async def _iter_ndjson(async_iter: AsyncIterator[Dict[str, Any]]):
-            chunk = []
-            async for d in async_iter:
-                action = {"index": {"_index": index}}
-                chunk.append(json.dumps(action, ensure_ascii=False))
-                chunk.append(json.dumps(d, ensure_ascii=False))
-                if len(chunk) >= chunk_size * 2:
-                    yield "\n".join(chunk) + "\n"
-                    chunk = []
-            if chunk:
-                yield "\n".join(chunk) + "\n"
-
-        async def _async_from_sync_iterable(sync_iterable: Iterable[Dict[str, Any]]):
-            for d in sync_iterable:
-                yield d
-
         results: List[Dict[str, Any]] = []
-
-        # Normalize to async iterator
-        async_iter: AsyncIterator[Dict[str, Any]]
-        if hasattr(docs, "__aiter__"):
-            async_iter = cast(AsyncIterator[Dict[str, Any]], docs)
-        else:
-            async_iter = _async_from_sync_iterable(cast(Iterable[Dict[str, Any]], docs))
 
         # stream NDJSON chunks and POST to _bulk
         # use build_bulk_ndjson to support metadata fields
         async for ndchunk in self.build_bulk_ndjson(
-            async_iter, index, id_field=None, routing_field=None, chunk_size=chunk_size
+            docs, index, split_id=split_id or random_document_id, chunk_size=chunk_size
         ):
             r = await self._request(
                 "POST",
@@ -578,8 +555,9 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
 
     async def bulk_write(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
         """Bulk-index documents into ``target`` index."""
-        result = await self.bulk_index(target, [dict(r) for r in records], **kwargs)
-        return BulkWriteResult(items_written=len(result))
+        documents = [dict(record) for record in records]
+        await self.bulk_index(target, documents, **kwargs)
+        return BulkWriteResult(items_written=len(documents))
 
     async def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete document ``id`` from ``target`` index."""
@@ -592,7 +570,11 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         return WriteResult(items_written=1)
 
     async def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
-        """Insert or update documents (OpenSearch ``_id`` dedup provides upsert semantics).
+        """Insert documents, or replace those with the same ``_id``.
+
+        The ``_id`` comes from ``conflict_columns``, or else from the ``_id`` or
+        ``id`` field of each record. A record without one raises ``ValueError``.
+        An existing document is replaced as a whole.
 
         Kwargs
         ------
@@ -601,7 +583,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
             OpenSearch always upserts on ``_id``; ``ignore`` is not supported
             server-side and will raise ``ValueError``.
         conflict_columns : list[str]
-            Ignored for OpenSearch (uses ``_id`` as the conflict key).
+            Fields that form the ``_id``.
         conflict_resolution : str
             ``"latest_wins"`` (default) or ``"skip"``. ``skip`` is not
             supported server-side and will raise ``ValueError``.
@@ -615,31 +597,27 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
         if upsert_mode == "ignore":
             raise ValueError("OpenSearch does not support upsert_mode 'ignore'")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
         if conflict_resolution == "skip":
             raise ValueError("OpenSearch does not support conflict_resolution 'skip'")
-        if conflict_columns:
-            raise ValueError("OpenSearch does not support conflict_columns (uses _id)")
-        return await self.bulk_write(target, records, **kwargs)
+        documents = [dict(record) for record in records]
+        await self.bulk_index(target, documents, split_id=lambda record: split_document_id(record, conflict_columns))
+        return BulkWriteResult(items_written=len(documents))
 
     async def discover_schema(self, target: str, /, **params: Any) -> SchemaDescription:
-        """Discover the schema of ``target`` index via the OpenSearch _mapping API."""
-        mapping = await self._request(
-            "GET",
-            f"/{target}/_mapping",
-            headers=self._auth_headers(),
-            **self._auth_kwargs(),
+        """Discover the fields of an index or alias. A missing index has no fields."""
+        response = await self._request(
+            "GET", f"/{target}/_mapping", headers=self._auth_headers(), **self._auth_kwargs()
         )
         properties: dict[str, Any] = {}
-        try:
-            index_entry = mapping.get(target, {}) or next(iter(mapping.values()), {})
-            properties = index_entry.get("mappings", {}).get("properties", {})
-        except Exception:
-            properties = {}
+        if response.status_code != 404:
+            self._raise_for_status(response)
+            # An alias is answered with the names of its indices.
+            for index in response.json().values():
+                properties.update(index.get("mappings", {}).get("properties", {}))
         fields: list[SchemaField] = []
         for name, prop in properties.items():
-            os_type = str(prop.get("type", ""))
+            os_type = str(prop.get("type", "object"))
             fields.append(
                 SchemaField(
                     name=str(name),

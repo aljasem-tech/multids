@@ -16,6 +16,8 @@ Environment
 * S3 transfer: ``MULTIDS_S3_TEST_BUCKET`` + AWS credentials (+ optional
   ``AWS_ENDPOINT_URL`` for MinIO/LocalStack).
 * OpenSearch bulk: ``OPENSEARCH_URL`` (+ optional credentials).
+* Database insert and upsert: ``MULTIDS_POSTGRES_URL``, ``MULTIDS_MYSQL_URL``
+  and ``MULTIDS_MSSQL_DSN``.
 
 Each measurement records the minimum wall time over ``--repeats`` runs to reduce
 scheduler noise. Throughput is ``items / seconds``. A regression is reported
@@ -190,6 +192,59 @@ async def bench_opensearch_bulk(docs: int, repeats: int) -> Measurement | None:
     )
 
 
+def _databases() -> dict[str, Any]:
+    """Return a connector for every configured database."""
+    connectors: dict[str, Any] = {}
+    if url := os.environ.get("MULTIDS_POSTGRES_URL"):
+        from multids.connectors.postgres import PostgreSQLConnector
+
+        connectors["postgres"] = PostgreSQLConnector(url)
+    if url := os.environ.get("MULTIDS_MYSQL_URL"):
+        from multids.connectors.sql import MySQLConnector
+
+        connectors["mysql"] = MySQLConnector(url)
+    if dsn := os.environ.get("MULTIDS_MSSQL_DSN"):
+        from multids.connectors.mssql import MSSQLConnector
+
+        connectors["mssql"] = MSSQLConnector(dsn=dsn)
+    return connectors
+
+
+async def bench_databases(rows: int, repeats: int) -> list[Measurement]:
+    """Insert into an empty table, then update every row with an upsert."""
+    batch = [{"id": i, "grp": i % 100, "payload": "x" * 32} for i in range(rows)]
+    results: list[Measurement] = []
+    for backend, connector in _databases().items():
+        table = f"multids_bench_{uuid.uuid4().hex[:12]}"
+
+        async def insert() -> int:
+            await connector.execute(f"DELETE FROM {table}")
+            return (await connector.bulk_insert(table, batch, chunk_size=1_000)).items_written
+
+        async def upsert() -> int:
+            await connector.upsert(table, batch, conflict_columns=["id"])
+            return rows
+
+        try:
+            await connector.execute(f"CREATE TABLE {table} (id INT PRIMARY KEY, grp INT, payload VARCHAR(100))")
+            for operation, run in (("insert", insert), ("upsert", upsert)):
+                seconds, written = await _time_async(run, repeats)
+                results.append(
+                    Measurement(
+                        name=f"{backend}_{operation}",
+                        backend=backend,
+                        items=written,
+                        unit="rows",
+                        seconds=seconds,
+                        throughput=written / seconds if seconds else 0.0,
+                    )
+                )
+            await connector.execute(f"DROP TABLE {table}")
+        finally:
+            await connector.close()
+    return results
+
+
 def _compare(results: list[Measurement], baseline_path: str, tolerance: float) -> int:
     with open(baseline_path, encoding="utf-8") as handle:
         baseline = {m["name"]: m for m in json.load(handle)["measurements"]}
@@ -228,6 +283,7 @@ def main() -> int:
         bench_sql_sqlite(args.rows, args.repeats),
         asyncio.run(bench_s3_transfer(args.mib, args.repeats)),
         asyncio.run(bench_opensearch_bulk(args.docs, args.repeats)),
+        *asyncio.run(bench_databases(args.rows, args.repeats)),
     ):
         if measurement is not None:
             results.append(measurement)

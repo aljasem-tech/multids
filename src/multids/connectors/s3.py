@@ -16,6 +16,7 @@ from ..contracts import (
     ObjectRef,
     SchemaDescription,
     WriteResult,
+    check_conflict_resolution,
 )
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorDependencyError
@@ -812,8 +813,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
         if upsert_mode == "ignore":
             raise ValueError("S3 does not support upsert_mode 'ignore' without a preceding HEAD check")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
         if conflict_resolution == "skip":
             raise ValueError("S3 does not support conflict_resolution 'skip'")
         if conflict_columns:

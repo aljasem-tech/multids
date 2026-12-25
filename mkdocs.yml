@@ -9,12 +9,15 @@ nav:
   - Home: index.md
   - Getting Started:
       - Quickstart: quickstart.md
+      - When to Use multids: when-to-use.md
   - Guides:
       - Usage: usage.md
+      - Transfer Recipes: recipes.md
       - Data Workflows: workflows.md
       - Reliability & Observability: observability.md
       - Support & Compatibility: support.md
       - API Reference: api.md
+      - Migration Guide: migration.md
   - Design:
       - Retry Safety & Idempotency: phase2-contract.md
       - Hardening: phase5-hardening.md

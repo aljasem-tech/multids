@@ -1,93 +1,42 @@
-# Migration Guide: multids 1.1.0 → 2.0.0
+# Migration guide
 
-This guide covers upgrading from multids 1.1.0 to 2.0.0. The 2.0.0 release is
-backward-compatible: no existing APIs were removed or changed. All Phase 5
-hardening features are additive.
+What to check when you upgrade `multids`. Find your current version and read every section above it. The
+[changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
-## Summary of changes
+## From 1.3 to the next release
 
-| Area | Change | Breaking? |
-|------|--------|-----------|
-| Reliability | New `multids.reliability` module: circuit breakers, dead letter queue, token-bucket rate limiting, health checks, Prometheus metrics, correlation IDs, graceful shutdown coordinator | No |
-| Configuration | `docker-compose.yml` added for local integration tests (MinIO, PostgreSQL, OpenSearch) | No |
-| Packaging | Version bumped to 2.0.0 | No |
+No API was removed. Check these points:
 
-## What's new (additive, opt-in)
+| Area | What changed | What to do |
+|------|--------------|------------|
+| `transfer()` checkpoints | Without `resume=True`, an existing checkpoint is deleted. A damaged one raises `ValueError` instead of starting again. | Pass `resume=True` to continue a transfer. |
+| Sync PostgreSQL | Column names are quoted in `write_records()` and `bulk_insert()`. | Use the same upper and lower case as in the table. |
+| Record sources | An error from your own generator is raised unchanged, not wrapped in `ConnectorError`. | Catch your own exception type. |
+| `delete()` and `execute()` on PostgreSQL and SQL Server | They report the real number of rows. `delete()` of a missing row returns 0. | Check code that compares `items_written`. |
+| OpenSearch `upsert()` | It uses `conflict_columns`, `_id` or `id` as the document `_id`. A record without one raises `ValueError`. Before, every call added new documents. | Add a key to each record. Remove duplicates that earlier versions created. |
+| OpenSearch `bulk_write()` | `items_written` counts documents, not requests. | Check code that uses the number. |
+| SQL Server drivers | `pyodbc` 5.0.1 and `aioodbc` 0.5 or newer are required. They also support Python 3.12 and 3.13. | Reinstall `multids[sqlserver]`. |
+| `ConflictResolution.CUSTOM` | Deprecated, because no connector ever supported it. | Use `LATEST_WINS`, or change the records before the upsert. |
 
-### Circuit breakers
+New and optional: `:name` placeholders work on every SQL connector, SQL Server's `bulk_insert()` accepts dictionaries,
+and `transfer(write_mode="upsert")` makes a resumed transfer free of duplicates.
 
-Per-backend circuit breakers prevent cascading failures. Use `get_circuit_breaker(backend)` to obtain one, then wrap operations with `breaker.call(...)`:
+## From 1.2 to 1.3
 
-```python
-from multids.reliability import get_circuit_breaker
+| Area | What changed | What to do |
+|------|--------------|------------|
+| `transfer()` result | It returns a `TransferResult`. `records_copied` and `batches_written` are unchanged; `checkpoint` is gone. | Pass `checkpoint_path` to store the position. |
+| Type conversion | `transfer()` converts values to the types of the destination. | Pass `auto_convert=False` for the old behaviour. |
+| Concurrency | `transfer(concurrency=...)` really writes in parallel; it was ignored before. | Use `1` if the order of the writes matters. |
+| `upsert()` on SQL connectors | It updates existing rows; it was a plain insert before. | Make sure that the table has a primary key, or pass `conflict_columns`. |
+| Dependencies | `pydantic` and `pyyaml` are always installed. | Check version conflicts with your own pins. |
 
-breaker = get_circuit_breaker("postgres")
-await breaker.call(lambda: connector.write(records))
-```
+## From 1.1 to 1.2
 
-Configure thresholds via `CircuitBreakerConfig(failure_threshold=..., recovery_timeout=..., expected_exception=...)`.
+- **`multids.ai` was removed**, together with the `ai` extra. Call your AI provider's library directly.
+- The additions, such as circuit breakers and rate limiting, are optional. See
+  [Reliability & Observability](observability.md).
 
-### Dead letter queue
+## About version 2.0.0
 
-Failed operations can be queued for later replay:
-
-```python
-from multids.reliability import dead_letter_queue
-
-await dead_letter_queue.add("s3", "write", {"key": "k"}, error)
-count = await dead_letter_queue.replay(handler)
-```
-
-### Rate limiting
-
-`TokenBucketRateLimiter` bounds per-connector request rates:
-
-```python
-from multids.reliability import TokenBucketRateLimiter
-
-limiter = TokenBucketRateLimiter(rate=10.0)  # 10 ops/sec
-await limiter.acquire()
-```
-
-### Health checks
-
-`check_connector_health(connector)` runs `ping()` and returns a `HealthStatus` with latency and optional pool stats.
-
-### Prometheus metrics
-
-`metrics` is a global `MetricsCollector`. Render with `metrics.prometheus_text()` for Prometheus scraping.
-
-### Correlation IDs
-
-Trace operations across connectors using a context variable:
-
-```python
-from multids.reliability import CorrelationID
-
-with CorrelationID("req-123"):
-    await connector.write(records)
-```
-
-### Graceful shutdown
-
-`shutdown_coordinator` tracks in-flight operations. Call `request_shutdown()` to stop accepting new work, then `wait_for_drain()` to let in-flight operations complete.
-
-## Integration tests with Docker
-
-Run the bundled services for local integration testing:
-
-```bash
-docker compose up -d
-```
-
-This starts MinIO (port 9000), PostgreSQL (port 5432), and OpenSearch (port 9200). Set `MULTIDS_POSTGRES_URL=postgresql://multids:multids@localhost:5432/multids` to run the opt-in PostgreSQL integration tests.
-
-## Upgrade steps
-
-1. `pip install --upgrade multids==2.0.0`
-2. No code changes are required; existing code continues to work unchanged.
-3. Optionally adopt the new reliability features above per-backend as needed.
-
-## Deprecations
-
-None in this release. All 1.x APIs remain supported.
+Earlier copies of this page described an upgrade to 2.0.0. That version was never released; its changes are part of 1.2.

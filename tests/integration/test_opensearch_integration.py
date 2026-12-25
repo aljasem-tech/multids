@@ -1,4 +1,5 @@
 import os
+import uuid
 
 import pytest
 
@@ -74,3 +75,31 @@ def test_sync_bulk_index_and_search():
         connector.close()
         with httpx.Client(base_url=url, timeout=30.0) as client:
             client.delete(f"/{index}")
+
+
+@pytest.mark.real_integration
+@pytest.mark.asyncio
+async def test_repeated_upsert_does_not_duplicate_documents():
+    from decimal import Decimal
+
+    from multids.connectors.opensearch import OpenSearchConnector
+
+    url = os.environ.get("OPENSEARCH_URL")
+    if not url:
+        pytest.skip("OPENSEARCH_URL not set")
+    connector = OpenSearchConnector(url)
+    index = f"multids-it-{uuid.uuid4().hex[:12]}"
+    documents = [{"id": i, "price": Decimal("1.5"), "version": 1} for i in range(20)]
+    try:
+        await connector.upsert(index, documents)
+        await connector.upsert(index, [{**document, "version": 2} for document in documents])
+        await connector._request("POST", f"/{index}/_refresh")
+
+        hits = (await connector.search(index, {"query": {"match_all": {}}}, size=100))["hits"]["hits"]
+        assert sorted(hit["_source"]["id"] for hit in hits) == list(range(20))
+        types = {field.name: field.multids_type for field in (await connector.discover_schema(index)).fields}
+        assert types == {"id": "integer", "price": "decimal", "version": "integer"}
+        assert {(hit["_source"]["version"], hit["_source"]["price"]) for hit in hits} == {(2, 1.5)}
+    finally:
+        await connector._request("DELETE", f"/{index}")
+        await connector.close()

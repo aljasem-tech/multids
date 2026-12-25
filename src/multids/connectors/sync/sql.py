@@ -16,6 +16,7 @@ from ...contracts import (
     SchemaDescription,
     SchemaField,
     WriteResult,
+    check_conflict_resolution,
 )
 from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
@@ -26,9 +27,16 @@ from ...telemetry import Telemetry
 
 _BACKEND = "sql"
 
+#: Rows per upsert statement on MySQL.
+_UPSERT_ROWS = 1_000
+
 
 def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
+
+
+def _bind(params: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: to_sql_param(value) for name, value in params.items()}
 
 
 def _affected_rows(result: Any) -> int:
@@ -133,7 +141,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         try:
             with self._get_engine().connect() as conn:  # type: ignore
                 # stream_results=True might be needed for server-side cursors depending on driver
-                result = conn.execution_options(stream_results=True).execute(text(query), params)
+                result = conn.execution_options(stream_results=True).execute(text(query), _bind(params))
                 for row in result.mappings():
                     yield dict(row)
         except ConnectorDependencyError:
@@ -147,7 +155,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         def run() -> WriteResult:
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    result = conn.execute(text(statement), params)
+                    result = conn.execute(text(statement), _bind(params))
                     return WriteResult(items_written=_affected_rows(result))
             except ConnectorDependencyError:
                 raise
@@ -177,7 +185,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for params in params_iter:
-                        result = conn.execute(text(statement), params)
+                        result = conn.execute(text(statement), _bind(params))
                         total += _affected_rows(result)
             except ConnectorDependencyError:
                 raise
@@ -198,7 +206,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            params = [{column: to_sql_param(value) for column, value in record.items()} for record in group]
+            params = [_bind(record) for record in group]
             conn.execute(self._insert_statement(table, columns), params)
 
     def bulk_insert(
@@ -295,8 +303,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
         where = kwargs.pop("where", "id = :id")
-        self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
-        return WriteResult(items_written=1)
+        return self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
     def upsert(  # noqa: C901
         self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
@@ -326,8 +333,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = [dict(record) for record in records]
         if not records_list:
@@ -398,26 +404,28 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                     )
             return sql
 
+        # MySQL sends many rows in one statement, except for "ignore", which handles duplicates row by row.
+        size = _UPSERT_ROWS if is_mysql and upsert_mode != "ignore" else 1
         statements = [
-            (sql, {column: to_sql_param(value) for column, value in row.items()})
-            for cols, rows in group_by_columns(records_list)
-            for sql in [_build_sql(cols)]
-            for row in rows
+            (_build_sql(cols), [_bind(row) for row in rows]) for cols, rows in group_by_columns(records_list)
         ]
 
         def run() -> BulkWriteResult:
             written = 0
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    for sql, params in statements:
-                        try:
-                            result = conn.execute(text(sql), params)
-                        except Exception as exc:
-                            if is_mysql and upsert_mode == "ignore" and _is_mysql_duplicate(exc):
-                                continue
-                            raise
-                        # MySQL reports 2 affected rows when it updates an existing row.
-                        written += min(result.rowcount or 0, 1)
+                    for sql, rows in statements:
+                        statement = text(sql)
+                        for start in range(0, len(rows), size):
+                            batch = rows[start : start + size]
+                            try:
+                                result = conn.execute(statement, batch if size > 1 else batch[0])
+                            except Exception as exc:
+                                if is_mysql and upsert_mode == "ignore" and _is_mysql_duplicate(exc):
+                                    continue
+                                raise
+                            # MySQL counts an updated row twice, and every row of a batch is inserted or updated.
+                            written += len(batch) if size > 1 else min(result.rowcount or 0, 1)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:

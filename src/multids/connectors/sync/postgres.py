@@ -7,12 +7,20 @@ from datetime import timedelta
 from enum import Enum
 from typing import Any, Iterable, Iterator, Mapping
 
-from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
+from ...contracts import (
+    BulkWriteResult,
+    Capabilities,
+    SchemaDescription,
+    SchemaField,
+    WriteResult,
+    check_conflict_resolution,
+)
 from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import dump_json, group_by_columns, map_sql_type, split_table_name
+from ...sql_params import FORMAT, bind_params
 from ...telemetry import Telemetry
 
 try:
@@ -77,7 +85,7 @@ def _to_text(value: Any, *, is_json: bool) -> str:
     return str(value)
 
 
-def _upsert_param(value: Any, is_json: bool) -> Any:
+def _query_param(value: Any, is_json: bool) -> Any:
     """Convert a value that psycopg2 does not accept as a query parameter."""
     if isinstance(value, Enum):
         value = value.value
@@ -86,6 +94,15 @@ def _upsert_param(value: Any, is_json: bool) -> Any:
     if isinstance(value, uuid.UUID):
         return str(value)
     return list(value) if isinstance(value, tuple) else value
+
+
+def _bind(query: str, params: Any, named: Mapping[str, Any]) -> tuple[str, Any]:
+    query, values = bind_params(query, params, named, FORMAT)
+    if isinstance(values, MappingABC):
+        return query, {name: _query_param(value, False) for name, value in values.items()}
+    if isinstance(values, (list, tuple)):
+        return query, [_query_param(value, False) for value in values]
+    return query, values
 
 
 def _copy_buffer(
@@ -114,14 +131,14 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
     Supports standard record operations plus a native COPY-style bulk insert
     via :meth:`copy_records_to_table`.
 
-    Parameters use ``%s`` placeholders (psycopg2 style). Pass them as a
-    tuple or dict.
+    Queries can use ``:name`` placeholders, like every multids SQL connector,
+    or psycopg2's ``%s`` and ``%(name)s``.
 
     Example::
 
         conn = SyncPostgreSQLConnector("postgresql://user:pass@localhost:5432/db")
         result = conn.execute("INSERT INTO users (name) VALUES (%s)", ("alice",))
-        rows = list(conn.fetch_rows("SELECT * FROM users WHERE id > %s", (0,)))
+        rows = list(conn.fetch_rows("SELECT * FROM users WHERE id > :min_id", min_id=0))
         conn.close()
     """
 
@@ -177,14 +194,16 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         cur.execute(f"SELECT {', '.join(map(self._quote_identifier, columns))} FROM {table} LIMIT 0")
         return {name for name, column in zip(columns, cur.description) if column[1] in _JSON_OIDS}
 
-    def fetch_rows(self, query: str, params: Any = None) -> Iterator[dict]:
+    def fetch_rows(self, query: str, params: Any = None, **named: Any) -> Iterator[dict]:
         """Yield rows from a query as dictionaries.
 
         All rows are loaded before the first one is returned, and the
         transaction is committed. Use :meth:`stream_records` for large results.
 
-        Parameters use ``%s`` placeholders. Pass a tuple or dict.
+        Use ``:name`` placeholders with keyword arguments or a dict, or
+        psycopg2's ``%s`` with a tuple and ``%(name)s`` with a dict.
         """
+        query, params = _bind(query, params, named)
 
         def run() -> list[dict]:
             try:
@@ -213,12 +232,13 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         )
         yield from rows
 
-    def stream_records(self, query: str, params: Any = None) -> Iterator[dict]:
+    def stream_records(self, query: str, params: Any = None, **named: Any) -> Iterator[dict]:
         """Stream rows from a ``SELECT`` as dictionaries, using a server-side cursor.
 
         Only a few rows are held in memory. Other operations can run on this
         connector while the rows are read. Parameters work as in :meth:`fetch_rows`.
         """
+        query, params = _bind(query, params, named)
 
         def open_cursor() -> Any:
             try:
@@ -256,8 +276,12 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 cur.close()
                 cur.connection.commit()
 
-    def execute(self, statement: str, params: Any = None) -> WriteResult:
-        """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows."""
+    def execute(self, statement: str, params: Any = None, **named: Any) -> WriteResult:
+        """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows.
+
+        Parameters work as in :meth:`fetch_rows`.
+        """
+        statement, params = _bind(statement, params, named)
 
         def run() -> WriteResult:
             try:
@@ -401,9 +425,10 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
     def delete(self, target: str, id: str, /, **kwargs: Any) -> WriteResult:
         """Delete the record identified by ``id`` from ``target``."""
-        where = kwargs.pop("where", "id = %s")
-        self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
-        return WriteResult(items_written=1)
+        where = kwargs.pop("where", "id = :id")
+        if "%s" in where:
+            return self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
+        return self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
     def upsert(  # noqa: C901
         self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
@@ -428,8 +453,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             raise TypeError(f"unexpected kwargs: {list(kwargs.keys())}")
         if upsert_mode not in ("insert_or_update", "replace", "ignore"):
             raise ValueError(f"invalid upsert_mode: {upsert_mode!r}")
-        if conflict_resolution not in ("latest_wins", "skip"):
-            raise ValueError(f"invalid conflict_resolution: {conflict_resolution!r}")
+        check_conflict_resolution(conflict_resolution)
 
         records_list: list[dict] = [dict(record) for record in records]
         if not records_list:
@@ -478,7 +502,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                         json_columns = self._json_columns(cur, target, cols) if _has_list(rows) else set()
                         cur.executemany(
                             _build_insert(cols),
-                            [tuple(_upsert_param(row[col], col in json_columns) for col in cols) for row in rows],
+                            [tuple(_query_param(row[col], col in json_columns) for col in cols) for row in rows],
                         )
                         written += cur.rowcount or 0
                 conn.commit()

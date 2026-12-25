@@ -1,0 +1,36 @@
+# When to use multids
+
+`multids` moves data between databases, object storage, OpenSearch and local files from Python code. This page helps you
+decide whether it fits your task.
+
+## Good fits
+
+- **Copying tables between different databases**, for example MySQL to PostgreSQL, with type conversion and resume after
+  a failure.
+- **Loading files into a database or a search index**, for example JSON Lines from S3 into OpenSearch.
+- **Services that use several data sources** and want the same method names, error types, retries and timeouts for all
+  of them.
+- **Scripts and jobs that need no extra infrastructure.** It is a library: there is no server, scheduler or agent.
+
+## Poor fits
+
+| You need                                             | Use instead                                              |
+|------------------------------------------------------|----------------------------------------------------------|
+| One database only, with models and relations         | SQLAlchemy, or the database driver itself                |
+| Joins, aggregations and analysis in memory           | pandas, Polars or DuckDB                                 |
+| Hundreds of ready-made sources, such as SaaS APIs    | Airbyte, Meltano or dlt                                  |
+| Schedules, dependencies between jobs, a dashboard    | Airflow, Dagster or Prefect; they can run `multids` code |
+| Processing spread over many machines                 | Spark                                                    |
+| Continuous replication of every change               | Debezium, or the replication built into the database     |
+| The fastest possible copy between two PostgreSQL servers | `pg_dump` and `pg_restore`                           |
+
+## What to know before you start
+
+- **Tables are not created for you.** The destination table must exist. OpenSearch creates an index on the first write.
+- **Deleted rows are not noticed.** `transfer` copies the rows that the source query returns. It does not remove rows
+  from the destination.
+- **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit
+  the database.
+- **Athena support is read-only and experimental.** It is not tested against AWS in CI.
+
+Next: [Transfer recipes](recipes.md) or the [Quickstart](quickstart.md).
