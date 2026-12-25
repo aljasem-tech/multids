@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
 ### Added
 
 - **Azure Blob Storage:** `AzureBlobConnector` and `SyncAzureBlobConnector`, with the methods of the S3 connector. Install `multids[azure]`.
