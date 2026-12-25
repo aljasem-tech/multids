@@ -504,3 +504,5 @@ jobs:
           grep -q 'orders: copied 2 records' first.log
           diff rows.txt <(printf '1|Ada|99.00\n2|Grace|20.00\n')
           docker compose down -v
+      - name: Run the quickstart as it is written
+        run: python tools/run_quickstart.py

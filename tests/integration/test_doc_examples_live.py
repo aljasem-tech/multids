@@ -50,6 +50,8 @@ TABLES = {
 
 
 def _needed(code: str) -> dict[str, str]:
+    if "127.0.0.1:3307" in code:
+        pytest.skip("tools/run_quickstart.py runs this example with its own databases")
     needed = {}
     for service, (pattern, variable) in SERVICES.items():
         if re.search(pattern, code):

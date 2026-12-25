@@ -1,149 +1,260 @@
 # Quickstart
 
-This guide gets you from `pip install` to your first working connector in a few minutes. Each example is
-self-contained and runnable.
+Copy a table from MySQL to PostgreSQL in about ten minutes, and keep the copy up to date. Both databases run on your
+computer. You need Python 3.11 or later, and [Docker](https://docs.docker.com/get-started/get-docker/).
 
-## 1. Install
+## 1. Install multids
 
-```bash
-pip install multids
-```
-
-Add the extras for the backends you need:
+Create an empty directory, open a terminal in it, and install the package, preferably in a virtual environment:
 
 ```bash
-pip install 'multids[local]'          # local files (aiofiles)
-pip install 'multids[s3]'             # Amazon S3 + local files
-pip install 'multids[azure]'          # Azure Blob Storage
-pip install 'multids[gcs]'            # Google Cloud Storage
-pip install 'multids[opensearch]'     # OpenSearch / Elasticsearch
-pip install 'multids[mysql]'          # MySQL (asyncmy + SQLAlchemy)
-pip install 'multids[postgres]'       # PostgreSQL (asyncpg + psycopg2)
-pip install 'multids[sqlserver]'      # SQL Server (requires an ODBC driver)
-pip install 'multids[redis]'          # Redis
-pip install 'multids[parquet]'        # Parquet files, next to a storage extra
-pip install 'multids[all]'            # everything
+pip install "multids[mysql,postgres]"
 ```
 
-## 2. Your first connector (async)
+## 2. Start two databases
 
-Every connector exposes the same core methods: `read_bytes`, `write_bytes`, `read_stream`, `write_stream`,
-`read_json`, `write_json`.
+Save this as `compose.yaml`:
+
+```yaml
+services:
+  mysql:
+    image: mysql:8.0
+    ports: [ "3307:3306" ]
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_USER: demo
+      MYSQL_PASSWORD: demo
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+    configs: [ { source: orders, target: /docker-entrypoint-initdb.d/orders.sql } ]
+    healthcheck:
+      test: mysql -h 127.0.0.1 -udemo -pdemo shop -e "SELECT 1 FROM orders"
+      interval: 3s
+      retries: 40
+
+  postgres:
+    image: postgres:16
+    ports: [ "5433:5432" ]
+    environment:
+      POSTGRES_DB: warehouse
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U demo
+      interval: 3s
+      retries: 40
+
+configs:
+  orders:
+    content: |
+      CREATE TABLE orders (
+        id INT PRIMARY KEY,
+        customer VARCHAR(100) NOT NULL,
+        total DECIMAL(10, 2),
+        changed_at DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)
+      );
+      INSERT INTO orders VALUES
+        (1, 'Ada', 10.50, '2025-01-01 09:00:00'),
+        (2, 'Grace', 20.00, '2025-01-02 09:00:00'),
+        (3, 'Linus', 7.25, '2025-01-03 09:00:00');
+```
+
+This command starts both and waits until they are ready:
+
+```bash
+docker compose up -d --wait
+```
+
+MySQL now has a table with three orders. PostgreSQL is empty.
+
+## 3. Describe the transfer
+
+Save this as `jobs.yaml`:
+
+```yaml
+connectors:
+  shop:
+    type: mysql
+    settings:
+      url: mysql+asyncmy://demo:demo@127.0.0.1:3307/shop
+  warehouse:
+    type: postgres
+    settings:
+      dsn: postgresql://demo:demo@127.0.0.1:5433/warehouse
+
+jobs:
+  orders:
+    type: sync_changes          # copy only what is new or changed
+    source: shop
+    destination: warehouse
+    source_target: orders
+    destination_target: orders
+    cursor_field: changed_at    # grows with every change
+    state_path: orders.state.json
+    create_table: true          # create the table in PostgreSQL
+```
+
+Test the connections. If something is wrong, this command tells you what:
+
+```bash
+multids check jobs.yaml
+```
+
+```text
+connector shop: ok
+connector warehouse: ok
+job orders: ok
+```
+
+## 4. Copy the table
+
+```bash
+multids run jobs.yaml
+```
+
+```text
+orders: copied 3 records in 0.1 s
+```
+
+Look at the result in PostgreSQL. The table was created with matching types and the primary key:
+
+```bash
+docker compose exec -T postgres psql -U demo warehouse -c "SELECT id, customer, total FROM orders ORDER BY id"
+```
+
+```text
+ id | customer | total
+----+----------+-------
+  1 | Ada      | 10.50
+  2 | Grace    | 20.00
+  3 | Linus    |  7.25
+(3 rows)
+```
+
+## 5. Copy only the changes
+
+Change an order in MySQL:
+
+```bash
+docker compose exec -T mysql mysql -udemo -pdemo shop -e "UPDATE orders SET total = 99 WHERE id = 1"
+```
+
+Run the job again:
+
+```bash
+multids run jobs.yaml
+```
+
+```text
+orders: copied 2 records in 0.1 s
+```
+
+These are the changed order and order 3, which was the last one before. The last record is always read again, because
+others with the same time could have been added. Nothing is stored twice:
+
+```bash
+docker compose exec -T postgres psql -U demo warehouse -c "SELECT id, customer, total FROM orders ORDER BY id"
+```
+
+```text
+ id | customer | total
+----+----------+-------
+  1 | Ada      | 99.00
+  2 | Grace    | 20.00
+  3 | Linus    |  7.25
+(3 rows)
+```
+
+That is all a scheduled job needs. See [Jobs](jobs.md) for all options, and [Deployment](deployment.md) for Docker and
+Kubernetes.
+
+## 6. The same in Python
+
+In a program, you can also change records on the way.
+
+Save this as `copy_orders.py`:
 
 ```python
 import asyncio
-from multids.connectors.local import LocalConnector
 
-
-async def main():
-    local = LocalConnector()
-
-    # Write JSON (Unicode is preserved, not escaped)
-    await local.write_json({"message": "Hello", "lang": "你好"}, "data.json")
-
-    # Read it back
-    result = await local.read_json("data.json")
-    print(result)
-
-
-asyncio.run(main())
-```
-
-## 3. Upload to S3
-
-S3 uses the same API as local files, plus automatic multipart for large payloads:
-
-```python
-import asyncio
-from multids.connectors.s3 import S3Connector
-
-
-async def main():
-    s3 = S3Connector(region_name="eu-central-1")
-
-    # Small payloads: single PUT
-    await s3.write_bytes(b"hello world", "my-bucket", "greeting.txt")
-
-    # Large streams: multipart upload (automatic above 5 MiB)
-    async def gen():
-        for _ in range(100):
-            yield b"x" * (1024 * 1024)
-
-    await s3.write_stream(gen(), "my-bucket", "large-file.bin")
-
-    # Read back
-    print(await s3.read_bytes("my-bucket", "greeting.txt"))
-
-    await s3.close()
-
-
-asyncio.run(main())
-```
-
-## 4. Index documents in OpenSearch
-
-```python
-import asyncio
-from multids.connectors.opensearch import OpenSearchConnector
-
-
-async def main():
-    oc = OpenSearchConnector("http://localhost:9200")
-
-    docs = [{"id": "1", "title": "hello"}, {"id": "2", "title": "world"}]
-    await oc.bulk_index("my-index", docs, chunk_size=100)
-
-    # Scroll over results
-    async for hit in oc.scroll("my-index", {"query": {"match_all": {}}}):
-        print(hit)
-
-    await oc.close()
-
-
-asyncio.run(main())
-```
-
-## 5. Query MySQL
-
-```python
-import asyncio
+from multids import transfer
+from multids.connectors.postgres import PostgreSQLConnector
 from multids.connectors.sql import MySQLConnector
 
 
+def upper_case(record):
+    return {**record, "customer": record["customer"].upper()}
+
+
 async def main():
-    mysql = MySQLConnector("mysql+asyncmy://user:pass@localhost:3306/db")
-
-    rows = [{"id": i, "name": f"name-{i}"} for i in range(1000)]
-    result = await mysql.bulk_insert("users", rows, chunk_size=200)
-    print(f"Inserted {result.items_written} rows")
-
-    await mysql.close()
+    async with (
+        MySQLConnector("mysql+asyncmy://demo:demo@127.0.0.1:3307/shop") as mysql,
+        PostgreSQLConnector("postgresql://demo:demo@127.0.0.1:5433/warehouse") as postgres,
+    ):
+        result = await transfer(
+            mysql,
+            postgres,
+            source_target="orders",
+            destination_target="orders_upper",
+            create_table=True,
+            write_mode="upsert",
+            transform=upper_case,
+        )
+    print(f"Copied {result.records_copied} orders")
 
 
 asyncio.run(main())
 ```
 
-## 6. Prefer synchronous code?
+```bash
+python copy_orders.py
+```
 
-Every core connector has a sync twin under `multids.connectors.sync` with the same method names:
+```text
+Copied 3 orders
+```
+
+## 7. Clean up
+
+```bash
+docker compose down -v
+```
+
+<!-- end of the tested part -->
+
+Did you get stuck, or was something unclear?
+[Tell us where](https://github.com/aljasem-tech/multids/issues/new?template=quickstart.yml). That helps the next reader.
+
+## Other connectors
+
+Install the extras for the backends you need:
+
+```bash
+pip install 'multids[mysql]'          # MySQL (asyncmy + SQLAlchemy)
+pip install 'multids[postgres]'       # PostgreSQL (asyncpg + psycopg2)
+pip install 'multids[sqlserver]'      # SQL Server (requires an ODBC driver)
+pip install 'multids[opensearch]'     # OpenSearch / Elasticsearch
+pip install 'multids[s3]'             # Amazon S3 + local files
+pip install 'multids[azure]'          # Azure Blob Storage
+pip install 'multids[gcs]'            # Google Cloud Storage
+pip install 'multids[redis]'          # Redis
+pip install 'multids[parquet]'        # Parquet files, next to a storage extra
+pip install 'multids[local]'          # local files (aiofiles)
+pip install 'multids[sync]'           # the synchronous versions
+pip install 'multids[all]'            # everything
+```
+
+[Usage](usage.md) has an example for each of them. Every connector also has a synchronous version with the same method
+names, which needs no `asyncio`:
 
 ```python
 from multids.connectors.sync.local import SyncLocalConnector
-from multids.connectors.sync.s3 import SyncS3Connector
 
-# Local files
 local = SyncLocalConnector()
 local.write_bytes(b"hello", "out.txt")
 print(local.read_bytes("out.txt"))
-
-# S3
-s3 = SyncS3Connector(region_name="eu-central-1")
-s3.write_bytes(b"hello from sync", "my-bucket", "sync.txt")
-print(s3.read_bytes("my-bucket", "sync.txt"))
-s3.close()
 ```
 
-## 7. Handle errors
+## Handle errors
 
 All connectors raise typed errors from `multids.errors`. You never import a backend SDK's exception classes:
 

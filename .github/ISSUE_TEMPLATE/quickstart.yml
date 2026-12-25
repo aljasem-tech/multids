@@ -1,0 +1,49 @@
+name: Feedback on the quickstart
+description: Tell us where you got stuck, or what was unclear
+title: "Quickstart: "
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for trying multids. Short answers are fine. Please do not include passwords.
+  - type: dropdown
+    id: step
+    attributes:
+      label: How far did you get?
+      options:
+        - I finished it
+        - 1. Install multids
+        - 2. Start two databases
+        - 3. Describe the transfer
+        - 4. Copy the table
+        - 5. Copy only the changes
+        - 6. The same in Python
+        - My own databases, after the quickstart
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Where did you get stuck, or what was unclear?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      render: text
+  - type: input
+    id: time
+    attributes:
+      label: How long did it take?
+      placeholder: 10 minutes
+  - type: input
+    id: system
+    attributes:
+      label: Operating system, Python version and multids version
+      placeholder: Windows 11, Python 3.12, multids 1.9.0
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to use multids for?
