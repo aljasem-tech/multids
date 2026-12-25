@@ -39,6 +39,10 @@ aiohttp = { version = ">=3.9", optional = true }
 google-cloud-storage = { version = ">=2.14", optional = true }
 redis = { version = ">=5.0.1", optional = true }
 
+# Parquet files. Windows has no time zone database of its own.
+pyarrow = { version = ">=14.0", optional = true }
+tzdata = { version = "*", optional = true, markers = "sys_platform == 'win32'" }
+
 # SQL Server drivers. pyodbc 5 has wheels for all supported Python versions.
 pyodbc = { version = ">=5.0.1", optional = true }
 aioodbc = { version = ">=0.5", optional = true }
@@ -57,8 +61,9 @@ postgres = ["asyncpg", "psycopg2-binary"]
 azure = ["azure-storage-blob", "aiohttp"]
 gcs = ["google-cloud-storage"]
 redis = ["redis"]
+parquet = ["pyarrow", "tzdata"]
 sync = ["boto3", "requests", "pymysql", "pyodbc", "sqlalchemy", "cryptography", "psycopg2-binary", "azure-storage-blob", "google-cloud-storage", "redis"]
-all = ["aiofiles", "aioboto3", "sqlalchemy", "greenlet", "asyncmy", "httpx", "boto3", "requests", "pymysql", "pyodbc", "aioodbc", "cryptography", "asyncpg", "psycopg2-binary", "azure-storage-blob", "aiohttp", "google-cloud-storage", "redis"]
+all = ["aiofiles", "aioboto3", "sqlalchemy", "greenlet", "asyncmy", "httpx", "boto3", "requests", "pymysql", "pyodbc", "aioodbc", "cryptography", "asyncpg", "psycopg2-binary", "azure-storage-blob", "aiohttp", "google-cloud-storage", "redis", "pyarrow", "tzdata"]
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^7.4"

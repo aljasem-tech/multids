@@ -10,6 +10,7 @@ __all__ = [
     "interfaces",
     "jsonlines",
     "models",
+    "parquet",
     "plugins",
     "reliability",
     "schema",
