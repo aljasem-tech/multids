@@ -152,11 +152,50 @@ The first run copies everything. The last value of `cursor_field` is saved in `s
 run starts there.
 
 - **The field must grow with every change**, like `updated_at` or a version number. Add an index for it.
-- **Not found:** deleted records, and changes that leave the field as it is or empty.
+- **Not found:** deleted records (see the next section), and changes that leave the field as it is or empty.
 - **Long transactions:** a record gets its time when it is changed but is visible only after the commit. If transactions
   can overlap a run, pass `overlap=timedelta(minutes=10)` to copy the last minutes again. Upserts make that harmless.
 - **The source** is a table or an OpenSearch index. It can also be a query with the placeholder `:since`, which needs
   `initial`: `SELECT * FROM orders WHERE created_at >= :since ORDER BY created_at`.
+
+## Remove what was deleted
+
+`sync_deletions` compares the keys of both sides and deletes the records from the destination that are no longer in the
+source. Run it after `sync_changes`, for example once a day, and not at the same time:
+
+```python
+from multids import sync_deletions
+
+preview = await sync_deletions(
+    mysql, postgres, source_target="orders", destination_target="orders", dry_run=True
+)
+print(f"{len(preview.missing)} of {preview.checked} would be deleted", preview.missing[:10])
+
+result = await sync_deletions(mysql, postgres, source_target="orders", destination_target="orders", max_share=0.05)
+print(result.deleted)
+```
+
+The destination is a SQL table or an OpenSearch index. It must hold only records of this source; otherwise, limit the
+comparison with `destination_filter="region = 'EU'"`, or with a query for OpenSearch.
+
+**What protects your data**
+
+- If more than `max_share` of the records would go (10% by default), nothing is deleted and `DeletionLimitError` is
+  raised. An empty source therefore deletes nothing.
+- If both sides have no key in common, nothing is deleted, whatever `max_share` is. That points to a wrong key field.
+- Before deleting, all keys of the source are read a second time to confirm that the records are gone.
+- Keys that a database could consider equal, such as `a` and `A` or `7` and `007`, count as equal. In rare cases, a
+  deleted record stays because of this.
+
+**Keys:** the primary key of the destination, or `_id` for OpenSearch, is used. For others, pass `key_fields`, and
+`source_key_fields` if they have other names in the source. Keys can be numbers, text, UUIDs, dates or bytes. Times and
+floating point numbers raise `ValueError`, because databases round them differently.
+
+**Cost:** each run reads all keys of both sides, and holds those of the destination in memory: about 300 MB for one
+million records.
+
+**A query as source** must return every record that belongs into the destination. If a filter in the query leaves some
+out, they are deleted.
 
 ## Parquet files
 

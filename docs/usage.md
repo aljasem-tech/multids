@@ -362,8 +362,12 @@ from multids.connectors.athena import AthenaConnector
 
 
 async def run_query():
-    ac = AthenaConnector(region_name="eu-central-1")
-    async for row in ac.query_stream("SELECT * FROM sample_table", database="default"):
+    ac = AthenaConnector(
+        region_name="eu-central-1",
+        database="default",
+        output_location="s3://my-bucket/athena-results/",
+    )
+    async for row in ac.query_stream("SELECT * FROM sample_table"):
         print(row)
 
     await ac.close()
@@ -371,6 +375,8 @@ async def run_query():
 
 asyncio.run(run_query())
 ```
+
+`output_location` is where Athena stores the results. It is not needed if the workgroup has one.
 
 ## Parquet files
 

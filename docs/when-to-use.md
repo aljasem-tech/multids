@@ -29,11 +29,11 @@ decide whether it fits your task.
 ## What to know before you start
 
 - **Tables are not created for you.** The destination table must exist. OpenSearch creates an index on the first write.
-- **Deleted rows are not noticed.** `transfer` and `sync_changes` copy rows. They do not remove rows from the
-  destination.
+- **Deleted rows need a second step.** `transfer` and `sync_changes` copy rows. `sync_deletions` removes the others, but
+  reads all keys of both sides. For very large tables or deletions within seconds, use change data capture.
 - **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.
 - **Redis is a helper, not a destination.** Use it to cache lookups or announce finished work, not to store large tables.
-- **Athena support is read-only and experimental.** It is not tested against AWS in CI.
+- **Athena support is read-only and experimental.** It has not been tested against AWS.
 
 Next: [Transfer recipes](recipes.md) or the [Quickstart](quickstart.md).

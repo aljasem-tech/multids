@@ -3,6 +3,13 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.7 to 1.8
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| OpenSearch `scroll()`, `search_after()` and `read()` | If OpenSearch could search only some shards, or timed out, they raise `ConnectorOperationError`. Before, the other records were missing without a notice. | Nothing, or handle the error like any other failed search. |
+| Upserts on SQL Server | A block of records is written with an `UPDATE` and an `INSERT` instead of one pair per record. | If triggers of the table expect single rows, check that they handle several. |
+
 ## From 1.6 to 1.7
 
 **If you used `resume=True` for uploads to S3, check those objects.** Earlier versions added the whole stream after the

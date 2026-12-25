@@ -7,9 +7,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Deleted records:** `sync_deletions()` removes the records from a SQL table or an OpenSearch index that are no longer in the source. It has a preview, and refuses to delete more than a share of the records that you can set.
+- `AthenaConnector` and `SyncAthenaConnector` accept `database` and `output_location`, so `query_stream()` works with a workgroup that has no output location.
+
 ### Changed
 
-- **Faster upserts** for PostgreSQL and SQL Server: records are sent in blocks instead of one by one.
+- **Faster upserts** for PostgreSQL and SQL Server: records are sent in blocks instead of one by one. In our benchmark, they are more than ten times as fast.
+
+### Fixed
+
+- **OpenSearch results could be incomplete without an error:** `scroll()`, `search_after()` and `read()` now raise `ConnectorOperationError` if OpenSearch could not search every shard or timed out.
+- Athena results lost a row at the start of a page if its first value was the name of the first column.
 
 ## [1.7.0] - 2026-12-25
 

@@ -7,8 +7,8 @@ with both databases on one laptop. They show which settings matter; measure with
 
 1. **Find the slow side.** Read the source without writing (`async for row in mysql.fetch_rows(...)`), and compare the
    time with the whole transfer.
-2. **Prefer inserts for a first load.** PostgreSQL and SQL Server need one statement per row for an upsert. From MySQL to
-   PostgreSQL, inserts copied about 17,000 rows per second and upserts about 2,700.
+2. **Prefer inserts for a first load.** From MySQL to PostgreSQL, inserts copied about 27,500 rows per second and upserts
+   about 13,700.
 3. **Only copy what has changed.** After the first load, use
    [`sync_changes()`](workflows.md#copy-only-what-has-changed).
 
@@ -16,9 +16,9 @@ with both databases on one laptop. They show which settings matter; measure with
 
 | Setting | Effect | Measured |
 |---------|--------|----------|
-| `batch_size` (1,000) | Larger batches need fewer requests and more memory. | 100: 13,500 rows/s. 1,000: 20,000 rows/s. 5,000: 14,700 rows/s. |
-| `concurrency` (1) | Writes this many batches at the same time, in any order. It helps when the destination is slow or far away. | Upserts with 4: 3,500 instead of 2,700 rows/s. Inserts: no gain, because reading was the limit. |
-| `auto_convert` (`True`) | Converts each value to the type of the destination. | Without it: 22,000 instead of about 17,000 to 20,000 rows/s. Turn it off only if the types already match. |
+| `batch_size` (1,000) | Larger batches need fewer requests and more memory. | 100: 17,800 rows/s. 1,000: 27,500 rows/s. 5,000: 29,200 rows/s. |
+| `concurrency` (1) | Writes this many batches at the same time, in any order. It helps when the destination is slow or far away. | Upserts with 4: 23,800 instead of 13,700 rows/s. Inserts: no gain, because reading was the limit. |
+| `auto_convert` (`True`) | Converts each value to the type of the destination. | No clear difference. Leave it on. |
 
 For memory, count `batch_size` × (`concurrency` + 1) records.
 
@@ -52,7 +52,7 @@ asyncio.run(main())
 | `max_keepalive`, `keepalive_expiry` | Idle connections to keep, and for how long | OpenSearch |
 
 - **How many?** At least one for each task or thread that works at the same time. With 10 threads and a query of 20 ms,
-  1 connection ran 31 queries per second, 4 ran 107, and 10 ran 176. The server has a limit for all programs together
+  1 connection ran 30 queries per second, 4 ran 113, and 10 ran 217. The server has a limit for all programs together
   (PostgreSQL: 100 by default), so count every process.
 - **Threads:** the sync connectors can be shared between threads. In async code, use one connector for each event loop.
 - **Is it full?** `pool_stats` shows `active`, `idle` and `max_size`. If `active` is always at the limit, increase
@@ -74,6 +74,13 @@ In a configuration file, the settings are `pool_max_size`, `pool_min_size`, `poo
 
 Parquet files are read and written through a temporary file, so the disk needs space for one whole file. Pass `columns`
 to read only what you need: skipped columns are not converted. `batch_size` is the number of rows in memory.
+
+## Upserts
+
+- PostgreSQL and SQL Server receive records in blocks. Records with the same fields in the same call form a block, so
+  records with changing sets of fields are slower.
+- Two cases are written one by one: on SQL Server, `conflict_resolution="skip"`, and a block in which the database finds
+  the same key twice, for example `a` and `A` with a collation that ignores case.
 
 ## Large results
 

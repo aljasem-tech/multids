@@ -193,6 +193,39 @@ asyncio.run(main())
 
 Objects that were deleted in the source stay in the destination.
 
+## Keep a copy up to date, including deletions
+
+Run this on a schedule. `sync_changes` copies what is new or changed, and `sync_deletions` removes the rest:
+
+```python
+import asyncio
+
+from multids import sync_changes, sync_deletions
+from multids.connectors.mssql import MSSQLConnector
+from multids.connectors.postgres import PostgreSQLConnector
+
+SQL_SERVER = "DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;DATABASE=shop;UID=user;PWD=pass"
+
+
+async def main():
+    async with (
+        PostgreSQLConnector("postgresql://user:pass@localhost:5432/db") as postgres,
+        MSSQLConnector(SQL_SERVER) as mssql,
+    ):
+        tables = {"source_target": "orders", "destination_target": "orders"}
+        changes = await sync_changes(
+            postgres, mssql, cursor_field="created_at", state_path="orders.json", **tables
+        )
+        deletions = await sync_deletions(postgres, mssql, **tables)
+    print(f"Copied {changes.records_copied} rows and deleted {deletions.deleted}")
+
+
+asyncio.run(main())
+```
+
+If more than 10% of the rows would be deleted, `sync_deletions` raises an error instead. See
+[Workflows](workflows.md#remove-what-was-deleted).
+
 ## Google Cloud Storage to OpenSearch, and back
 
 `JsonLinesSource` reads a JSON Lines object record by record. The `id` of each record becomes the document `_id`.

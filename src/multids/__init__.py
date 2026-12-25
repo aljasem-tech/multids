@@ -4,6 +4,7 @@ __all__ = [
     "connectors",
     "config",
     "contracts",
+    "deletions",
     "error_mapping",
     "errors",
     "health",
@@ -28,12 +29,14 @@ __all__ = [
     "TypedRecordReader",
     "TypedRecordWriter",
     "sync_changes",
+    "sync_deletions",
     "BaseModel",
     "ValidationError",
 ]
 __version__ = "1.7.0"
 
 from . import interfaces  # re-exported for convenience
+from .deletions import sync_deletions  # noqa: F401
 from .incremental import sync_changes  # noqa: F401
 from .models import (  # noqa: F401
     BaseModel,

@@ -224,7 +224,10 @@ Always pass values this way instead of formatting them into the query. The place
 ### AthenaConnector (async, read-only)
 
 ```text
-AthenaConnector(region_name=None, workgroup=None, poll_interval=1.0, max_wait=300.0, ...)
+AthenaConnector(
+    region_name=None, workgroup=None, poll_interval=1.0, max_wait=300.0, ...,
+    database=None, output_location=None,
+)
 ```
 
 | Method                                              | Description                              |
@@ -262,6 +265,7 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 | `batch_records(records, size=N)`              | Group records into batches                                     |
 | `transfer(source, destination, ...)`          | Copy records with type conversion, checkpoints and resume      |
 | `sync_changes(source, destination, ...)`      | Copy only new and changed records; import it from `multids`    |
+| `sync_deletions(source, destination, ...)`    | Delete the records that are no longer in the source; import it from `multids` |
 | `stream_transfer(source, destination, ...)`   | Like `transfer`, but yields the progress after each batch      |
 
 `multids.jsonlines` reads and writes JSON Lines in object storage and local files, holding only a small part in memory:
