@@ -6,9 +6,11 @@ example; the Kubernetes file is only checked for syntax.
 
 ## The job
 
-[`sync_orders.py`](https://github.com/aljasem-tech/multids/blob/main/examples/deployment/sync_orders.py) copies new and
-changed rows with [`sync_changes()`](workflows.md#copy-only-what-has-changed) and then ends. Three points make it safe
-to run on a schedule:
+[`jobs.yaml`](https://github.com/aljasem-tech/multids/blob/main/examples/deployment/jobs.yaml) names two databases and a
+job that copies new and changed rows with [`sync_changes`](workflows.md#copy-only-what-has-changed). `multids run
+jobs.yaml` runs it and ends. No Python code is needed. All options are described in [Jobs](jobs.md).
+
+Three points make it safe to run on a schedule:
 
 - **State:** the position is saved in a file after each batch. Keep that file on a volume that survives the container.
   If it is lost, the next run copies the whole table again, which is slow but does no harm.
@@ -23,10 +25,11 @@ cd examples/deployment
 echo 'first password' > mysql_password.txt
 echo 'second password' > postgres_password.txt
 docker compose up -d --wait mysql postgres
+docker compose run --rm sync check jobs.yaml
 docker compose run --rm sync
 ```
 
-Run the last command from cron or a systemd timer. Do not commit the password files.
+The second-last command tests the connections and tables. Run the last one from cron or a systemd timer. Do not commit the password files.
 
 ## Kubernetes
 
@@ -40,7 +43,8 @@ kubectl create secret generic sync-orders \
 kubectl apply -f kubernetes.yaml
 ```
 
-`concurrencyPolicy: Forbid` prevents two runs at the same time.
+`concurrencyPolicy: Forbid` prevents two runs at the same time. A run that fails is tried again, unless `jobs.yaml` itself
+is wrong (exit code 2).
 
 ## A service instead of a job
 

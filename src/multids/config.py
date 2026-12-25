@@ -19,20 +19,26 @@ from typing import Any, Callable, Optional
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from .connectors.athena import AthenaConnector
 from .connectors.azure_blob import AzureBlobConnector
 from .connectors.gcs import GCSConnector
 from .connectors.local import LocalConnector
+from .connectors.mssql import MSSQLConnector
 from .connectors.opensearch import OpenSearchConnector
 from .connectors.postgres import PostgreSQLConnector
 from .connectors.redis import RedisConnector
 from .connectors.s3 import S3Connector
+from .connectors.sql import MySQLConnector
+from .connectors.sync.athena import SyncAthenaConnector
 from .connectors.sync.azure_blob import SyncAzureBlobConnector
 from .connectors.sync.gcs import SyncGCSConnector
 from .connectors.sync.local import SyncLocalConnector
+from .connectors.sync.mssql import SyncMSSQLConnector
 from .connectors.sync.opensearch import SyncOpenSearchConnector
 from .connectors.sync.postgres import SyncPostgreSQLConnector
 from .connectors.sync.redis import SyncRedisConnector
 from .connectors.sync.s3 import SyncS3Connector
+from .connectors.sync.sql import SyncMySQLConnector
 from .contracts import PoolConfig
 from .secret_providers import AWSSecret, EnvironmentSecret, FileSecret, SecretProvider, VaultSecret
 
@@ -173,6 +179,99 @@ class SyncPostgreSQLConnectorSettings(BaseModel):
     pool_max_lifetime: Optional[float] = None
 
 
+class MySQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sql.MySQLConnector`."""
+
+    url: str
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
+    pool_max_overflow: Optional[int] = None
+    pool_max_lifetime: Optional[float] = None
+
+
+class SyncMySQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.sql.SyncMySQLConnector`."""
+
+    url: str
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
+    pool_max_overflow: Optional[int] = None
+    pool_max_lifetime: Optional[float] = None
+
+
+class MSSQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.mssql.MSSQLConnector`."""
+
+    dsn: Optional[str] = None
+    user: Optional[str] = None
+    password: Optional[str] = None
+    host: Optional[str] = None
+    port: Optional[int] = None
+    database: Optional[str] = None
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
+
+
+class SyncMSSQLConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.mssql.SyncMSSQLConnector`."""
+
+    dsn: Optional[str] = None
+    user: Optional[str] = None
+    password: Optional[str] = None
+    host: Optional[str] = None
+    port: Optional[int] = None
+    database: Optional[str] = None
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    pool_max_size: Optional[int] = None
+    pool_min_size: Optional[int] = None
+    pool_timeout: Optional[float] = None
+
+
+class AthenaConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.athena.AthenaConnector`."""
+
+    region_name: Optional[str] = None
+    workgroup: Optional[str] = None
+    database: Optional[str] = None
+    output_location: Optional[str] = None
+    poll_interval: float = 1.0
+    max_wait: float = 300.0
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 60.0
+
+
+class SyncAthenaConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.athena.SyncAthenaConnector`."""
+
+    region_name: Optional[str] = None
+    workgroup: Optional[str] = None
+    database: Optional[str] = None
+    output_location: Optional[str] = None
+    poll_interval: float = 1.0
+    max_wait: float = 300.0
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+
+
 class LocalConnectorSettings(BaseModel):
     """Settings for :class:`~multids.connectors.local.LocalConnector`."""
 
@@ -282,8 +381,8 @@ class ConnectorConfig(BaseModel):
     ----------
     type:
         Connector backend identifier (e.g. ``s3``, ``opensearch``, ``postgres``,
-        ``local``, ``azure_blob``, ``gcs``, ``redis``, ``sync.s3``, ``sync.opensearch``, ``sync.postgres``,
-        ``sync.local``).
+        ``mysql``, ``mssql``, ``athena``, ``local``, ``azure_blob``, ``gcs``, ``redis``). Each has a
+        synchronous version, such as ``sync.postgres``.
     settings:
         Backend-specific settings passed to the connector constructor.
     """
@@ -313,6 +412,9 @@ _ASYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
     "azure_blob": (AzureBlobConnector, AzureBlobConnectorSettings),
     "gcs": (GCSConnector, GCSConnectorSettings),
     "redis": (RedisConnector, RedisConnectorSettings),
+    "mysql": (MySQLConnector, MySQLConnectorSettings),
+    "mssql": (MSSQLConnector, MSSQLConnectorSettings),
+    "athena": (AthenaConnector, AthenaConnectorSettings),
 }
 
 #: Mapping from connector ``type`` to (sync connector class, settings class).
@@ -324,6 +426,9 @@ _SYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
     "sync.azure_blob": (SyncAzureBlobConnector, SyncAzureBlobConnectorSettings),
     "sync.gcs": (SyncGCSConnector, SyncGCSConnectorSettings),
     "sync.redis": (SyncRedisConnector, SyncRedisConnectorSettings),
+    "sync.mysql": (SyncMySQLConnector, SyncMySQLConnectorSettings),
+    "sync.mssql": (SyncMSSQLConnector, SyncMSSQLConnectorSettings),
+    "sync.athena": (SyncAthenaConnector, SyncAthenaConnectorSettings),
 }
 
 
@@ -338,8 +443,9 @@ def _normalize_settings(
         raise ValueError(f"unknown connector type: {connector_type!r}")
     _connector_cls, settings_cls = entry
     for name, value in settings.items():
-        if _is_secret(value) and name not in _SECRET_SETTINGS:
-            raise ValueError(f"{name!r} does not accept a secret provider; use it for {', '.join(_SECRET_SETTINGS)}")
+        accepted = _SECRET_SETTINGS_BY_TYPE.get(connector_type.removeprefix("sync."), _SECRET_SETTINGS)
+        if _is_secret(value) and name not in accepted:
+            raise ValueError(f"{name!r} does not accept a secret provider; use it for {', '.join(accepted)}")
     # Validate the other settings with a placeholder, because a provider reads its value later.
     providers = {name: _secret_provider(value) for name, value in settings.items() if _is_secret(value)}
     placeholders = {name: ("", "") if name == "basic_auth" else "" for name in providers}
@@ -356,6 +462,8 @@ _SECRET_PROVIDERS: dict[str, tuple[Callable[..., SecretProvider], str]] = {
 
 #: The settings that accept a provider.
 _SECRET_SETTINGS = ("dsn", "password", "api_key", "basic_auth")
+#: Exceptions for some connectors.
+_SECRET_SETTINGS_BY_TYPE = {"mysql": ("url",), "mssql": ("dsn",)}
 
 
 def _is_secret(value: Any) -> bool:
@@ -419,6 +527,11 @@ def load_config(path: str | Path) -> MultidsConfig:
         FileNotFoundError: If the file does not exist.
         ValueError: If the file format is unsupported or config is invalid.
     """
+    return MultidsConfig(**_substitute_in_dict(_read_file(path)))
+
+
+def _read_file(path: str | Path) -> dict[str, Any]:
+    """Return the content of a YAML or JSON file, without replacing environment variables."""
     config_path = Path(path)
     if not config_path.exists():
         raise FileNotFoundError(f"config file not found: {config_path}")
@@ -432,9 +545,7 @@ def load_config(path: str | Path) -> MultidsConfig:
             raw = json.load(f)
     else:
         raise ValueError(f"unsupported config file format: {suffix} (use .yaml, .yml, or .json)")
-
-    raw = _substitute_in_dict(raw)
-    return MultidsConfig(**raw)
+    return raw
 
 
 def save_config(config: MultidsConfig, path: str | Path, *, format: str = "yaml") -> None:
@@ -507,6 +618,12 @@ __all__ = [
     "SyncOpenSearchConnectorSettings",
     "PostgreSQLConnectorSettings",
     "SyncPostgreSQLConnectorSettings",
+    "MySQLConnectorSettings",
+    "SyncMySQLConnectorSettings",
+    "MSSQLConnectorSettings",
+    "SyncMSSQLConnectorSettings",
+    "AthenaConnectorSettings",
+    "SyncAthenaConnectorSettings",
     "LocalConnectorSettings",
     "SyncLocalConnectorSettings",
     "AzureBlobConnectorSettings",

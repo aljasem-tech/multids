@@ -14,6 +14,7 @@ nav:
       - Usage: usage.md
       - Transfer Recipes: recipes.md
       - Data Workflows: workflows.md
+      - Jobs Without Code: jobs.md
       - Performance: performance.md
       - Deployment: deployment.md
       - Reliability & Observability: observability.md

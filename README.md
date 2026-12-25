@@ -70,6 +70,9 @@ pip install 'multids[all]'
 
 ## Quick start
 
+To copy a table between two databases that one command starts on your computer, follow the
+[Quickstart](docs/quickstart.md). The examples below show single connectors.
+
 ### Async: write and read JSON locally
 
 ```python
@@ -422,13 +425,21 @@ More tools for moving data:
   changed passwords without a restart.
 
 See the complete programs in [docs/recipes.md](docs/recipes.md), the details in [docs/workflows.md](docs/workflows.md),
-and the guides for [performance](docs/performance.md) and [deployment](docs/deployment.md).
+in [docs/jobs.md](docs/jobs.md), and the guides for [performance](docs/performance.md) and [deployment](docs/deployment.md).
 
 ---
 
 ## CLI
 
-A built-in CLI handles safe local-file operations:
+Run transfers that are described in a file, without Python code. See [Jobs](docs/jobs.md):
+
+```bash
+multids check jobs.yaml            # test the connections and tables
+multids run jobs.yaml --dry-run    # read and convert, but change nothing
+multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml orders
+```
+
+Other commands work with local files:
 
 ```bash
 multids ping --path ./data

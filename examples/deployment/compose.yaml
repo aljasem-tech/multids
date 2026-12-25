@@ -1,12 +1,13 @@
 # Try it: write a password into mysql_password.txt and postgres_password.txt, then
 #   docker compose up -d --wait mysql postgres
+#   docker compose run --rm sync check jobs.yaml
 #   docker compose run --rm sync
 services:
   sync:
     build:
       context: .
       args:
-        MULTIDS: ${MULTIDS:-multids[mysql,postgres]>=1.7}
+        MULTIDS: ${MULTIDS:-multids[mysql,postgres]>=1.9}
     init: true
     profiles: [ job ]
     secrets: [ mysql_password, postgres_password ]
@@ -34,7 +35,6 @@ services:
       POSTGRES_USER: sync
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets: [ postgres_password ]
-    volumes: [ "./postgres.sql:/docker-entrypoint-initdb.d/orders.sql:ro" ]
     healthcheck:
       test: pg_isready -h 127.0.0.1 -U sync
       interval: 3s

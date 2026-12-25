@@ -364,7 +364,7 @@ jobs:
           pip install -e .[postgres,mysql,sqlserver,local,parquet] pymysql
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Run transfer integration tests
-        run: pytest tests/integration/test_transfer_integration.py tests/integration/test_incremental_integration.py tests/integration/test_deletions_integration.py tests/integration/test_parquet_integration.py -m real_integration -q
+        run: pytest tests/integration/test_transfer_integration.py tests/integration/test_incremental_integration.py tests/integration/test_deletions_integration.py tests/integration/test_parquet_integration.py tests/integration/test_create_table_integration.py tests/integration/test_jobs_integration.py -m real_integration -q
 
   documentation:
     name: Documentation examples
@@ -494,9 +494,13 @@ jobs:
           echo 'first p@ss:word/#1' > mysql_password.txt
           echo 'second p@ss:word/#2' > postgres_password.txt
           docker compose up -d --wait mysql postgres
+          docker compose run --rm sync check jobs.yaml
+          docker compose run --rm sync run jobs.yaml --dry-run | tee dry.log
+          grep -q 'orders: would copy 2 records' dry.log
           docker compose run --rm sync 2>&1 | tee first.log
           docker compose exec -T mysql sh -c 'mysql -u sync -p"$(cat /run/secrets/mysql_password)" shop -e "UPDATE orders SET total = 99 WHERE id = 1"'
           docker compose run --rm sync
           docker compose exec -T postgres psql -U sync shop -Atc 'SELECT id, customer, total FROM orders ORDER BY id' | tee rows.txt
-          grep -q 'copied 2 orders' first.log
+          grep -q 'orders: copied 2 records' first.log
           diff rows.txt <(printf '1|Ada|99.00\n2|Grace|20.00\n')
+          docker compose down -v

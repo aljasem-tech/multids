@@ -458,7 +458,8 @@ asyncio.run(main())
 
 S3, Athena, Azure and Google Cloud use the credential systems of their own libraries, which renew credentials themselves.
 
-In a configuration file, write the provider as a mapping:
+In a configuration file, or a [file with jobs](jobs.md), write the provider as a mapping. It belongs to `dsn`, or to `url` for
+MySQL:
 
 ```yaml
 connectors:

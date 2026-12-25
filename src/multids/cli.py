@@ -1,10 +1,16 @@
-"""Small command-line entry point for local connector operations."""
+"""The ``multids`` command: jobs from a file, and small operations on local files.
+
+Exit codes: 0 for success, 1 if a job or a check failed, 2 if the command or the file is wrong, and 130 or 143 if the
+program was stopped with Ctrl+C or SIGTERM.
+"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import logging
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -55,8 +61,28 @@ async def _copy(source: str, destination: str) -> int:
     return 0
 
 
+def _jobs(args: argparse.Namespace) -> int:
+    from .errors import ConnectorError
+    from .jobs import STOPPED, check, load_jobs, run
+
+    # The errors are printed once, at the end. Without a handler, Python would also print each retry.
+    logging.getLogger("multids").addHandler(logging.NullHandler())
+    try:
+        file = load_jobs(args.file)
+        if args.command == "check":
+            return asyncio.run(check(file))
+        return asyncio.run(run(file, args.job, dry_run=args.dry_run))
+    except KeyboardInterrupt:
+        return 130
+    except asyncio.CancelledError:
+        return STOPPED
+    except (OSError, ValueError, ConnectorError) as exc:
+        print(f"multids {args.command}: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="multids", description="Utility commands for multids connectors")
+    parser = argparse.ArgumentParser(prog="multids", description="Move data between databases and storage")
     commands = parser.add_subparsers(dest="command", required=True)
     ping = commands.add_parser("ping", help="check a local connector path")
     ping.add_argument("--path", default=".")
@@ -65,7 +91,15 @@ def main(argv: list[str] | None = None) -> int:
     copy.add_argument("destination")
     validate = commands.add_parser("validate", help="validate a local-workflow JSON configuration")
     validate.add_argument("config")
+    run = commands.add_parser("run", help="run the jobs of a file, one after the other")
+    run.add_argument("file", help="a YAML or JSON file with connectors and jobs")
+    run.add_argument("job", nargs="?", help="run only this job")
+    run.add_argument("--dry-run", action="store_true", help="read and convert the records, but change nothing")
+    check = commands.add_parser("check", help="test the connections and tables of a file with jobs")
+    check.add_argument("file", help="a YAML or JSON file with connectors and jobs")
     args = parser.parse_args(argv)
+    if args.command in ("run", "check"):
+        return _jobs(args)
 
     try:
         if args.command == "ping":
@@ -82,4 +116,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover
-    main()
+    raise SystemExit(main())

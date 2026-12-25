@@ -8,6 +8,11 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
+      podFailurePolicy:
+        rules:
+          # Exit code 2 means that jobs.yaml is wrong, so another attempt cannot help.
+          - action: FailJob
+            onExitCodes: { containerName: sync, operator: In, values: [ 2 ] }
       template:
         spec:
           restartPolicy: Never

@@ -1,0 +1,28 @@
+# Copies new and changed orders from MySQL to PostgreSQL. Test it with "multids check" and run it with "multids run".
+connectors:
+  shop:
+    type: mysql
+    settings:
+      # The passwords are files, so a changed password is used by the next run.
+      url:
+        secret: file
+        path: ${SECRETS_DIR:/run/secrets}/mysql_password
+        template: mysql+asyncmy://sync:{value}@mysql:3306/shop
+  warehouse:
+    type: postgres
+    settings:
+      dsn:
+        secret: file
+        path: ${SECRETS_DIR:/run/secrets}/postgres_password
+        template: postgresql://sync:{value}@postgres:5432/shop
+
+jobs:
+  orders:
+    type: sync_changes
+    source: shop
+    destination: warehouse
+    source_target: orders
+    destination_target: orders
+    cursor_field: changed_at
+    state_path: ${STATE_DIR:/state}/orders.json
+    create_table: true

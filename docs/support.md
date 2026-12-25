@@ -36,7 +36,15 @@ methods. See `docs/api.md` for the full contract reference.
 
 ## CLI
 
-The built-in CLI deliberately starts with safe local-file operations:
+Run transfers that are described in a file, without Python code. See [Jobs](jobs.md):
+
+```bash
+multids check jobs.yaml            # test the connections and tables
+multids run jobs.yaml --dry-run    # read and convert, but change nothing
+multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml orders
+```
+
+Other commands work with local files:
 
 ```bash
 multids ping --path ./data
@@ -45,7 +53,7 @@ multids validate workflow.json
 ```
 
 `validate` accepts a JSON object with `command` set to `ping` or `copy`. Copy configurations must declare local source
-and destination paths. Remote CLI profiles will be added only after credential handling is designed safely.
+and destination paths.
 
 ## Integration tests and benchmarks
 
