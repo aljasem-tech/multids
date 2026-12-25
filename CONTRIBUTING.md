@@ -39,6 +39,16 @@ CI measures coverage of the unit tests (`pytest --cov`) and fails below the mini
 The live SQL tests read `MULTIDS_POSTGRES_URL`, `MULTIDS_MYSQL_URL` and `MULTIDS_MSSQL_DSN`. Transfers between databases
 are tested when both variables of a pair are set.
 
+The other live tests read these variables. The container and the bucket must exist:
+
+| Service              | Variables                                                                                  |
+|----------------------|--------------------------------------------------------------------------------------------|
+| S3                   | `MULTIDS_S3_TEST_BUCKET`, and `AWS_ENDPOINT_URL` for an emulator                            |
+| Azure Blob Storage   | `MULTIDS_AZURE_CONNECTION_STRING`, `MULTIDS_AZURE_TEST_CONTAINER`                           |
+| Google Cloud Storage | `MULTIDS_GCS_TEST_BUCKET`, and `STORAGE_EMULATOR_HOST` for an emulator                      |
+| Redis                | `MULTIDS_REDIS_URL`                                                                        |
+| OpenSearch           | `OPENSEARCH_URL`                                                                           |
+
 `poetry.lock` pins the development environment. Run `poetry lock` after changing dependencies in `pyproject.toml`. It
 does not affect users: they get the version ranges from `pyproject.toml`.
 

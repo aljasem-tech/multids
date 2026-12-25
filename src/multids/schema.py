@@ -601,6 +601,22 @@ def check_unique_sort(hits: list[dict[str, Any]], page_size: int) -> None:
         )
 
 
+def object_from_record(prefix: str, record: Mapping[str, Any]) -> tuple[str, bytes]:
+    """Return the key and the content of the object that stores a record.
+
+    ``{"key": ..., "data": ...}`` stores ``data`` itself; every other record is stored as JSON.
+    """
+    name = record.get("key", record.get("id"))
+    if name is None or name == "":
+        raise ValueError("each record needs a 'key' or 'id' to name its object")
+    data: Any = record["data"] if "data" in record and set(record) <= {"key", "id", "data"} else dict(record)
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    elif not isinstance(data, bytes):
+        data = dump_document(data).encode("utf-8")
+    return (prefix.rstrip("/") + "/" if prefix else "") + str(name), data
+
+
 def random_document_id(document: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     """Return a new random ``_id`` and the document, so that a retried request does not add the document twice."""
     return uuid.uuid4().hex, dict(document)

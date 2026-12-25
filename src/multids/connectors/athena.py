@@ -8,7 +8,7 @@ from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, WriteR
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ..interfaces import AsyncConnectorContext, Connector
-from ..reliability import RetryConfig, run_operation
+from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..telemetry import Telemetry
 
 _BACKEND = "athena"
@@ -158,6 +158,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
             backend=_BACKEND,
             operation_name="athena.start_query",
             telemetry=self.telemetry,
+            retry_if=is_connection_failure,
         )
         return resp["QueryExecutionId"]
 
@@ -185,6 +186,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
                 operation_name="athena.get_query_execution",
                 telemetry=self.telemetry,
                 resource=query_execution_id,
+                retry_if=is_connection_failure,
             )
             state = resp.get("QueryExecution", {}).get("Status", {}).get("State")
             if state in ("SUCCEEDED", "FAILED", "CANCELLED"):
@@ -227,6 +229,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
                 operation_name="athena.get_query_results",
                 telemetry=self.telemetry,
                 resource=query_execution_id,
+                retry_if=is_connection_failure,
             )
 
             result_set = resp.get("ResultSet", {})

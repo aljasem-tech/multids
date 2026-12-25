@@ -10,7 +10,7 @@ from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, Write
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
 from ...interfaces import SyncConnector, SyncConnectorContext
-from ...reliability import RetryConfig, run_operation_sync
+from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...telemetry import Telemetry
 
 _BACKEND = "athena"
@@ -108,6 +108,7 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
             backend=_BACKEND,
             operation_name="athena.start_query",
             telemetry=self.telemetry,
+            retry_if=is_connection_failure,
         )
         return resp["QueryExecutionId"]
 
@@ -132,6 +133,7 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
                 operation_name="athena.get_query_execution",
                 telemetry=self.telemetry,
                 resource=query_execution_id,
+                retry_if=is_connection_failure,
             )
             state = resp.get("QueryExecution", {}).get("Status", {}).get("State")
             if state in ("SUCCEEDED", "FAILED", "CANCELLED"):

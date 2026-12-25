@@ -7,7 +7,8 @@ decide whether it fits your task.
 
 - **Copying tables between different databases**, for example MySQL to PostgreSQL, with type conversion and resume after
   a failure.
-- **Loading files into a database or a search index**, for example JSON Lines from S3 into OpenSearch.
+- **Loading files into a database or a search index**, for example JSON Lines from S3, Azure or
+  Google Cloud into OpenSearch.
 - **Services that use several data sources** and want the same method names, error types, retries and timeouts for all
   of them.
 - **Scripts and jobs that need no extra infrastructure.** It is a library: there is no server, scheduler or agent.
@@ -31,6 +32,7 @@ decide whether it fits your task.
   from the destination.
 - **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.
+- **Redis is a helper, not a destination.** Use it to cache lookups or announce finished work, not to store large tables.
 - **Athena support is read-only and experimental.** It is not tested against AWS in CI.
 
 Next: [Transfer recipes](recipes.md) or the [Quickstart](quickstart.md).

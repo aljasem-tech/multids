@@ -5,20 +5,28 @@ expected to satisfy. They use ``issubclass`` against the runtime-checkable
 protocols, so they do not require live services or optional drivers.
 """
 
+import inspect
+
 import pytest
 
 from multids.connectors.athena import AthenaConnector
+from multids.connectors.azure_blob import AzureBlobConnector
+from multids.connectors.gcs import GCSConnector
 from multids.connectors.local import LocalConnector
 from multids.connectors.mssql import MSSQLConnector
 from multids.connectors.opensearch import OpenSearchConnector
 from multids.connectors.postgres import PostgreSQLConnector
+from multids.connectors.redis import RedisConnector
 from multids.connectors.s3 import S3Connector
 from multids.connectors.sql import MySQLConnector, SQLConnectorBase
 from multids.connectors.sync.athena import SyncAthenaConnector
+from multids.connectors.sync.azure_blob import SyncAzureBlobConnector
+from multids.connectors.sync.gcs import SyncGCSConnector
 from multids.connectors.sync.local import SyncLocalConnector
 from multids.connectors.sync.mssql import SyncMSSQLConnector
 from multids.connectors.sync.opensearch import SyncOpenSearchConnector
 from multids.connectors.sync.postgres import SyncPostgreSQLConnector
+from multids.connectors.sync.redis import SyncRedisConnector
 from multids.connectors.sync.s3 import SyncS3Connector
 from multids.connectors.sync.sql import SyncMySQLConnector, SyncSQLConnectorBase
 from multids.contracts import (
@@ -39,8 +47,14 @@ from multids.contracts import (
 )
 from multids.errors import ConnectorDependencyError
 
-ASYNC_OBJECT_STORAGE = [LocalConnector, S3Connector]
-SYNC_OBJECT_STORAGE = [SyncLocalConnector, SyncS3Connector]
+ASYNC_OBJECT_STORAGE = [LocalConnector, S3Connector, AzureBlobConnector, GCSConnector, RedisConnector]
+SYNC_OBJECT_STORAGE = [
+    SyncLocalConnector,
+    SyncS3Connector,
+    SyncAzureBlobConnector,
+    SyncGCSConnector,
+    SyncRedisConnector,
+]
 
 ASYNC_RECORD_READERS = [AthenaConnector, MSSQLConnector, OpenSearchConnector, SQLConnectorBase, MySQLConnector]
 ASYNC_RECORD_WRITERS = [MSSQLConnector, OpenSearchConnector, SQLConnectorBase, MySQLConnector]
@@ -205,7 +219,7 @@ def test_capabilities_is_frozen_dataclass():
     assert caps.transactions is False
     assert caps.upsert is False
     with pytest.raises(AttributeError):
-        caps.read = False
+        caps.read = False  # type: ignore[misc]
 
 
 def _construct_connector(connector_cls):
@@ -258,7 +272,7 @@ def test_schema_description_and_field_are_frozen():
     field = SchemaField(name="id", type="integer", multids_type="integer", nullable=False, primary_key=True)
     assert field.name == "id"
     with pytest.raises(AttributeError):
-        field.name = "other"
+        field.name = "other"  # type: ignore[misc]
 
     schema = SchemaDescription(target="users", backend="postgres", fields=(field,))
     assert schema.target == "users"
@@ -267,7 +281,7 @@ def test_schema_description_and_field_are_frozen():
     assert schema.fields[0].multids_type == "integer"
     assert schema.primary_key == ()
     with pytest.raises(AttributeError):
-        schema.target = "other"
+        schema.target = "other"  # type: ignore[misc]
 
 
 @pytest.mark.asyncio
@@ -361,7 +375,7 @@ async def test_local_connector_unified_api(tmp_path):
         {"key": "b.txt", "data": "bbbb"},
         {"key": "c.txt", "data": {"json": "object"}},
     ]
-    result = await connector.bulk_write("dir", records)
+    result = await connector.bulk_write("dir", records)  # type: ignore[arg-type]
     assert isinstance(result, BulkWriteResult)
     assert result.items_written == 3
 
@@ -392,7 +406,7 @@ def test_sync_local_connector_unified_api(tmp_path):
         {"key": "a.txt", "data": b"aaaa"},
         {"key": "b.txt", "data": "bbbb"},
     ]
-    result = connector.bulk_write("dir", records)
+    result = connector.bulk_write("dir", records)  # type: ignore[arg-type]
     assert isinstance(result, BulkWriteResult)
     assert result.items_written == 2
 
@@ -531,3 +545,26 @@ def test_sync_opensearch_connector_pool_stats():
     assert isinstance(stats, PoolStats)
     assert stats.backend == "opensearch"
     assert stats.max_size == 20
+
+
+@pytest.mark.parametrize(
+    "async_cls,sync_cls",
+    [
+        (AzureBlobConnector, SyncAzureBlobConnector),
+        (GCSConnector, SyncGCSConnector),
+        (RedisConnector, SyncRedisConnector),
+    ],
+)
+def test_async_and_sync_connectors_have_the_same_methods(async_cls, sync_cls):
+    def signatures(cls):
+        public = {name for name in dir(cls) if not name.startswith("_") and callable(getattr(cls, name))}
+        return {name: list(inspect.signature(getattr(cls, name)).parameters) for name in public}
+
+    assert signatures(async_cls) == signatures(sync_cls)
+    assert list(inspect.signature(async_cls).parameters) == list(inspect.signature(sync_cls).parameters)
+
+
+@pytest.mark.parametrize("new,s3", [(AzureBlobConnector, S3Connector), (SyncGCSConnector, SyncS3Connector)])
+def test_object_stores_have_the_methods_of_s3(new, s3):
+    names = {name for name in dir(s3) if not name.startswith("_") and callable(getattr(s3, name))}
+    assert names <= set(dir(new))

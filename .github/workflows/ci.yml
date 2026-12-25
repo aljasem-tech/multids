@@ -36,9 +36,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [ "${{ matrix.extras }}" = "" ]; then
-            pip install -e .[local,s3,opensearch,mysql,postgres]
+            pip install -e .[local,s3,azure,gcs,redis,opensearch,mysql,postgres]
           else
-            pip install -e .[local,s3,opensearch,mysql,postgres,${{ matrix.extras }}]
+            pip install -e .[local,s3,azure,gcs,redis,opensearch,mysql,postgres,${{ matrix.extras }}]
           fi
           pip install pytest pytest-asyncio pytest-cov
 
@@ -82,7 +82,7 @@ jobs:
     strategy:
       matrix:
         python-version: [ "3.11" ]
-        extras: [ "", "local", "s3", "opensearch", "mysql", "postgres", "all" ]
+        extras: [ "", "local", "s3", "azure", "gcs", "redis", "opensearch", "mysql", "postgres", "all" ]
     steps:
       - uses: actions/checkout@v5
 

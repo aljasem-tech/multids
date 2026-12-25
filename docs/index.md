@@ -1,7 +1,7 @@
 # multids
 
-Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files —
-with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
+Async-first connectors for moving data across S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL,
+PostgreSQL, SQL Server, Redis, and local files — with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
 
 Install and run your first connector:
 

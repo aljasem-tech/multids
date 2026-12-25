@@ -94,6 +94,46 @@ S3Connector(
 | `delete_objects(bucket, keys)`                                             | Delete many objects; reports refused keys       |
 | `generate_presigned_url(bucket, key, expiration=3600, method="GET")`       | Temporary URL for a download or upload (`PUT`)  |
 
+### AzureBlobConnector and GCSConnector (async)
+
+```text
+AzureBlobConnector(
+    connection_string=None, *, account_url=None, credential=None,
+    part_size=8388608, max_concurrency=4,
+    max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0, telemetry=None,
+)
+GCSConnector(
+    project=None, *, credentials=None, credentials_path=None, endpoint_url=None,
+    part_size=8388608, max_concurrency=4,
+    max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0, telemetry=None,
+)
+```
+
+Both have the methods of `S3Connector`, except that `write_stream` has no options for resume, checkpoints and progress.
+`bucket` is the container on Azure. See [Usage](usage.md#azure-blob-storage-and-google-cloud-storage) for credentials.
+
+`bulk_write(prefix, records, bucket=...)` and `upsert(...)` store one object per record, named by its `key` or `id`, so
+the connectors can be the destination of `transfer()`. A record without a key raises `ValueError`.
+
+### RedisConnector (async)
+
+```text
+RedisConnector(
+    url="redis://localhost:6379/0",
+    *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None,
+)
+```
+
+| Method                                              | Description                              |
+|-----------------------------------------------------|------------------------------------------|
+| `get(key)` / `set(key, value, ttl=None)`            | Read and store bytes; `ttl` is in seconds |
+| `get_json(key)` / `set_json(key, value, ttl=None)`  | JSON helpers                             |
+| `get_many(keys, batch_size=1000)` / `set_many(values, ttl=None, batch_size=1000)` | Many keys with few requests |
+| `delete_keys(keys)` / `list_keys(prefix="")`        | Delete and list keys                     |
+| `cached(key, load, ttl=None)`                       | Return the cached value, or call `load` and store its result |
+| `publish(channel, message)`                         | Send a message; returns the number of receivers |
+| `subscribe(*channels)`                              | Async-iterate over messages with `channel` and `data` |
+
 ### OpenSearchConnector (async)
 
 ```text
@@ -191,12 +231,14 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 |-------------------------|-----------------------|
 | `SyncLocalConnector`    | `LocalConnector`      |
 | `SyncS3Connector`       | `S3Connector`         |
+| `SyncAzureBlobConnector` | `AzureBlobConnector` |
+| `SyncGCSConnector`      | `GCSConnector`        |
 | `SyncOpenSearchConnector` | `OpenSearchConnector` |
 | `SyncPostgreSQLConnector` | `PostgreSQLConnector` |
 | `SyncMySQLConnector`    | `MySQLConnector`      |
 | `SyncMSSQLConnector`    | `MSSQLConnector`      |
 | `SyncAthenaConnector`   | `AthenaConnector`     |
-
+| `SyncRedisConnector`    | `RedisConnector`      |
 
 
 ## Workflows
@@ -212,6 +254,16 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 | `batch_records(records, size=N)`              | Group records into batches                                     |
 | `transfer(source, destination, ...)`          | Copy records with type conversion, checkpoints and resume      |
 | `stream_transfer(source, destination, ...)`   | Like `transfer`, but yields the progress after each batch      |
+
+`multids.jsonlines` reads and writes JSON Lines in object storage and local files, holding only a small part in memory:
+
+| Helper                                        | Purpose                                                        |
+|-----------------------------------------------|----------------------------------------------------------------|
+| `read_json_lines(connector, bucket, key)`     | Yield the value of each line                                   |
+| `write_json_lines(connector, records, bucket, key)` | Write records as one object; returns their number        |
+| `JsonLinesSource(connector, bucket)`          | Source for `transfer()`, with the key as `source_target`       |
+
+Leave out `bucket` for local files.
 
 ## Telemetry
 

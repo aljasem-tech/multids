@@ -393,3 +393,22 @@ def test_round_trip_json(tmp_path):
     loaded = load_config(out_path)
     assert loaded.connectors["sync_s3"].type == "sync.s3"
     assert loaded.connectors["sync_s3"].settings["region_name"] == "eu-west-1"
+
+
+@pytest.mark.parametrize(
+    "kind,settings,expected",
+    [
+        ("azure_blob", {"account_url": "https://a.invalid", "part_size": 1024}, {"part_size": 1024}),
+        ("gcs", {"project": "p", "max_concurrency": 2}, {"max_concurrency": 2, "part_size": 8 * 1024 * 1024}),
+        ("redis", {"url": "redis://cache:6379/1"}, {"_url": "redis://cache:6379/1"}),
+    ],
+)
+@pytest.mark.parametrize("prefix", ["", "sync."])
+def test_cloud_and_cache_connectors(prefix, kind, settings, expected):
+    connector = connector_from_config_section(prefix + kind, settings)
+    assert type(connector).__name__.startswith("Sync") == bool(prefix)
+    assert {name: getattr(connector, name) for name in expected} == expected
+
+    from multids.plugins import get_connector
+
+    assert get_connector(prefix.replace(".", "_") + kind) is type(connector)

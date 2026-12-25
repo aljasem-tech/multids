@@ -7,8 +7,8 @@
 [![Python](https://img.shields.io/pypi/pyversions/multids)](https://pypi.org/project/multids/)
 [![License](https://img.shields.io/github/license/aljasem-tech/multids)](https://github.com/aljasem-tech/multids/blob/main/LICENSE)
 
-Async-first connectors for moving data across S3, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files —
-with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
+Async-first connectors for moving data across S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL,
+PostgreSQL, SQL Server, Redis, and local files — with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
 
 `multids` gives you one interface for many backends. Write a pipeline once, then point it at local files for testing
 and at S3 or a database for production. Every connector supports both async and sync usage, typed errors, automatic
@@ -24,14 +24,18 @@ Full documentation: **https://aljasem-tech.github.io/multids/**
 |--------------|:-----:|:----:|-----------------|-------------------------------------------|
 | Local files  |  ✅   |  ✅  | `multids[local]`     | Local disk, temp workspaces, testing      |
 | Amazon S3    |  ✅   |  ✅  | `multids[s3]`        | Object storage, data lakes, multipart     |
+| Azure Blob Storage |  ✅   |  ✅  | `multids[azure]` | Object storage on Azure                |
+| Google Cloud Storage |  ✅   |  ✅  | `multids[gcs]` | Object storage on Google Cloud        |
 | OpenSearch   |  ✅   |  ✅  | `multids[opensearch]`| Search, indexing, analytics               |
 | Athena       |  ✅   |  ✅  | `multids[s3]`        | Querying S3 data with SQL (read-only, experimental) |
 | MySQL        |  ✅   |  ✅  | `multids[mysql]`     | Relational data via SQLAlchemy            |
 | PostgreSQL   |  ✅   |  ✅  | `multids[postgres]`  | Relational data via asyncpg (COPY inserts) |
 | SQL Server   |  ✅   |  ✅  | `multids[sqlserver]` | Relational data via ODBC                  |
+| Redis        |  ✅   |  ✅  | `multids[redis]`     | Cached lookups and messages next to a transfer |
 
-Every connector implements the same core operations — `read_stream`, `read_bytes`, `write_stream`, `write_bytes`,
-`read_json`, `write_json` — plus backend-specific methods like `bulk_insert` (SQL) and `bulk_index` (OpenSearch).
+Files and object storage share the same operations — `read_stream`, `read_bytes`, `write_stream`, `write_bytes`,
+`read_json`, `write_json` — so moving from S3 to Azure or Google Cloud changes only the connector. The other connectors
+add methods for their backend, like `bulk_insert` (SQL) and `bulk_index` (OpenSearch).
 
 ---
 
@@ -45,10 +49,13 @@ Install only the backends you need:
 
 ```bash
 pip install 'multids[s3]'               # S3 + local files
+pip install 'multids[azure]'            # Azure Blob Storage
+pip install 'multids[gcs]'              # Google Cloud Storage
 pip install 'multids[opensearch]'       # OpenSearch / Elasticsearch
 pip install 'multids[mysql]'            # MySQL (asyncmy + SQLAlchemy)
 pip install 'multids[postgres]'         # PostgreSQL (asyncpg + psycopg2)
 pip install 'multids[sqlserver]'        # SQL Server (aioodbc + pyodbc)
+pip install 'multids[redis]'            # Redis
 pip install 'multids[local]'            # Local files (aiofiles)
 
 # Or install everything:
@@ -417,8 +424,8 @@ async def main():
 asyncio.run(main())
 ```
 
-To copy tables between databases, with type conversion and resume, see the complete programs in
-[docs/recipes.md](docs/recipes.md). For record transforms, batching, and checkpoints, see
+To copy tables between databases, keep two object stores in step, or cache lookups in Redis, see the complete programs
+in [docs/recipes.md](docs/recipes.md). For record transforms, batching, and checkpoints, see
 [docs/workflows.md](docs/workflows.md).
 
 ---

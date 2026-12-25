@@ -203,6 +203,60 @@ jobs:
                  tests/integration/test_opensearch_integration_detailed.py \
                  -m "integration or real_integration" -q
 
+  cloud-and-cache:
+    name: Azure, Google Cloud and Redis (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: [ "3.11", "3.12", "3.13" ]
+    env:
+      # The public development account of Azurite.
+      MULTIDS_AZURE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1"
+      MULTIDS_AZURE_TEST_CONTAINER: multids-it
+      MULTIDS_GCS_TEST_BUCKET: multids-it
+      STORAGE_EMULATOR_HOST: http://127.0.0.1:4443
+      GOOGLE_CLOUD_PROJECT: test
+      MULTIDS_REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Start Azurite, fake-gcs-server and Redis
+        run: |
+          docker run -d --name azurite -p 10000:10000 mcr.microsoft.com/azure-storage/azurite \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server \
+            -scheme http -port 4443 -public-host 127.0.0.1:4443 -external-url http://127.0.0.1:4443
+          docker run -d --name redis -p 6379:6379 redis:7
+          for i in $(seq 1 60); do
+            if curl -s http://127.0.0.1:10000/ >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:4443/storage/v1/b?project=test >/dev/null 2>&1 \
+              && docker exec redis redis-cli ping >/dev/null 2>&1; then
+              echo "Services ready"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs azurite; docker logs gcs; docker logs redis; exit 1
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[azure,gcs,redis,local]
+          pip install pytest "pytest-asyncio==0.23.8"
+      - name: Create Azure container and Google bucket
+        run: |
+          python - <<'PY'
+          import os
+          from azure.storage.blob import BlobServiceClient
+          from google.cloud import storage
+
+          BlobServiceClient.from_connection_string(os.environ["MULTIDS_AZURE_CONNECTION_STRING"]).create_container("multids-it")
+          storage.Client().create_bucket("multids-it")
+          PY
+      - name: Run Azure, Google Cloud and Redis integration tests
+        run: pytest tests/integration/test_object_stores_integration.py tests/integration/test_redis_integration.py -m real_integration -q -rs
+
   athena:
     name: Athena (opt-in)
     runs-on: ubuntu-latest
@@ -322,6 +376,13 @@ jobs:
       AWS_ENDPOINT_URL: http://127.0.0.1:9000
       AWS_EC2_METADATA_DISABLED: "true"
       MULTIDS_S3_TEST_BUCKET: multids-docs
+      # The public development account of Azurite.
+      MULTIDS_AZURE_CONNECTION_STRING: "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1"
+      MULTIDS_AZURE_TEST_CONTAINER: multids-it
+      MULTIDS_GCS_TEST_BUCKET: multids-it
+      STORAGE_EMULATOR_HOST: http://127.0.0.1:4443
+      GOOGLE_CLOUD_PROJECT: test
+      MULTIDS_REDIS_URL: redis://127.0.0.1:6379/0
       OPENSEARCH_URL: http://127.0.0.1:9200
       MULTIDS_POSTGRES_URL: postgresql://multids:multids@127.0.0.1:5432/multids_test
       MULTIDS_MYSQL_URL: mysql+asyncmy://root:root@127.0.0.1:3306/multids
@@ -342,6 +403,22 @@ jobs:
             sleep 2
           done
           docker logs minio; exit 1
+      - name: Start Azurite, fake-gcs-server and Redis
+        run: |
+          docker run -d --name azurite -p 10000:10000 mcr.microsoft.com/azure-storage/azurite \
+            azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
+          docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server \
+            -scheme http -port 4443 -public-host 127.0.0.1:4443 -external-url http://127.0.0.1:4443
+          docker run -d --name redis -p 6379:6379 redis:7
+          for i in $(seq 1 60); do
+            if curl -s http://127.0.0.1:10000/ >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:4443/storage/v1/b?project=test >/dev/null 2>&1 \
+              && docker exec redis redis-cli ping >/dev/null 2>&1; then
+              echo "Services ready"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs azurite; docker logs gcs; docker logs redis; exit 1
       - name: Start OpenSearch
         run: |
           docker run -d --name opensearch -p 9200:9200 \
@@ -383,6 +460,16 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[all] pymysql
           pip install pytest "pytest-asyncio==0.23.8"
+      - name: Create Azure container and Google bucket
+        run: |
+          python - <<'PY'
+          import os
+          from azure.storage.blob import BlobServiceClient
+          from google.cloud import storage
+
+          BlobServiceClient.from_connection_string(os.environ["MULTIDS_AZURE_CONNECTION_STRING"]).create_container("multids-it")
+          storage.Client().create_bucket("multids-it")
+          PY
       - name: Create S3 bucket
         run: |
           python - <<'PY'

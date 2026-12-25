@@ -30,8 +30,10 @@ from .errors import (
 __all__ = [
     "is_connection_error",
     "map_botocore_error",
+    "map_object_store_error",
     "map_postgres_error",
     "map_pyodbc_error",
+    "map_redis_error",
     "map_sqlalchemy_error",
     "normalize_backend_error",
 ]
@@ -176,9 +178,66 @@ def map_sqlalchemy_error(exc: BaseException, *, operation: str) -> ConnectorErro
     return normalize_backend_error(exc, backend="sql", operation=operation)
 
 
+#: AWS asks the client to try again later with these codes, some of them with status 400.
+_AWS_RETRY_CODES = frozenset(
+    {
+        "InternalError",
+        "InternalFailure",
+        "InternalServerException",
+        "PriorRequestNotComplete",
+        "RequestLimitExceeded",
+        "RequestThrottled",
+        "RequestThrottledException",
+        "RequestTimeout",
+        "RequestTimeoutException",
+        "ServiceUnavailable",
+        "SlowDown",
+        "Throttling",
+        "ThrottlingException",
+        "ThrottledException",
+        "TooManyRequestsException",
+    }
+)
+
+
 def map_botocore_error(exc: BaseException, *, backend: str, operation: str) -> ConnectorError:
     """Map a botocore/aioboto3 exception to the multids hierarchy."""
+    response = getattr(exc, "response", None)
+    if isinstance(response, dict):
+        code = str(response.get("Error", {}).get("Code"))
+        status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        if code in _AWS_RETRY_CODES or status == 429 or (isinstance(status, int) and status >= 500):
+            return ConnectorConnectionError(f"{backend} {operation} failed temporarily ({code})")
     return normalize_backend_error(exc, backend=backend, operation=operation)
+
+
+#: Transient failures of the Azure and Google libraries whose names do not say so.
+_OBJECT_STORE_CONNECTION_ERRORS = frozenset(
+    {"serviceresponseerror", "incompletereaderror", "transporterror", "retryerror", "datacorruption"}
+)
+
+
+def map_object_store_error(exc: BaseException, *, backend: str, operation: str) -> ConnectorError:
+    """Map an exception of azure-storage-blob or google-cloud-storage to the multids hierarchy."""
+    status = _status_code(exc)
+    if status is None and isinstance(getattr(exc, "code", None), int):
+        status = int(exc.code)
+    # 408 and 429 ask the client to try again later.
+    if status in (408, 429) or (status is not None and status >= 500):
+        return ConnectorConnectionError(f"{backend} {operation} failed with server status {status}")
+    if status is not None:
+        return ConnectorOperationError(f"{backend} rejected the request for {operation} (status {status})")
+    if _OBJECT_STORE_CONNECTION_ERRORS.intersection(_class_names(exc)):
+        return ConnectorConnectionError(f"{backend} {operation} could not reach the backend")
+    return normalize_backend_error(exc, backend=backend, operation=operation)
+
+
+def map_redis_error(exc: BaseException, *, operation: str) -> ConnectorError:
+    """Map a redis-py exception to the multids hierarchy."""
+    # redis-py derives these from its ConnectionError, but trying again does not help.
+    if {"authenticationerror", "authorizationerror", "nopermissionerror"}.intersection(_class_names(exc)):
+        return ConnectorOperationError(f"redis denied access for {operation}")
+    return normalize_backend_error(exc, backend="redis", operation=operation)
 
 
 def map_pyodbc_error(exc: BaseException, *, operation: str) -> ConnectorError:

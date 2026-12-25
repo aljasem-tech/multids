@@ -23,7 +23,7 @@ from ..contracts import (
 from ..error_mapping import map_botocore_error
 from ..errors import ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector, ContentHook, Readable, Writable
-from ..reliability import RetryConfig, run_operation
+from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..telemetry import Telemetry
 
 ProgressCallback = Callable[[int, int], Any]
@@ -167,6 +167,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             operation_name="s3.delete_object",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
 
     async def delete_objects(self, bucket: str, keys: Iterable[str] | AsyncIterable[str]) -> BulkWriteResult:
@@ -208,6 +209,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                 operation_name="s3.delete_objects",
                 telemetry=self.telemetry,
                 resource=bucket,
+                retry_if=is_connection_failure,
             )
             count += len(batch)
         return BulkWriteResult(items_written=count - len(failures), failed_items=tuple(failures))
@@ -296,6 +298,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             operation_name="s3.list_object_page",
             telemetry=self.telemetry,
             resource=bucket,
+            retry_if=is_connection_failure,
         )
 
     async def delete_object_ref(self, ref: ObjectRef) -> WriteResult:
@@ -332,6 +335,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                 operation_name="s3.get_object",
                 telemetry=self.telemetry,
                 resource=f"{bucket}/{key}",
+                retry_if=is_connection_failure,
             )
             stream = obj["Body"]
             try:
@@ -480,6 +484,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                 operation_name="s3.upload_part",
                 telemetry=self.telemetry,
                 resource=f"{bucket}/{key}",
+                retry_if=is_connection_failure,
             )
             if progress_callback:
                 progress_callback(part_number, len(data))
@@ -518,6 +523,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                 operation_name="s3.upload_part",
                 telemetry=self.telemetry,
                 resource=f"{bucket}/{key}",
+                retry_if=is_connection_failure,
             )
             size = os.path.getsize(path)
             if progress_callback:
@@ -542,6 +548,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             operation_name="s3.create_multipart_upload",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
         return mpu["UploadId"]
 
@@ -563,6 +570,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
             operation_name="s3.put_object",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
 
     async def write_stream(  # noqa: C901
@@ -727,6 +735,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                     operation_name="s3.complete_multipart_upload",
                     telemetry=self.telemetry,
                     resource=f"{bucket}/{key}",
+                    retry_if=is_connection_failure,
                 )
 
                 if checkpoint_file is not None and checkpoint_file.exists():
@@ -769,6 +778,7 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
                                 operation_name="s3.abort_multipart_upload",
                                 telemetry=self.telemetry,
                                 resource=f"{bucket}/{key}",
+                                retry_if=is_connection_failure,
                             )
                         except Exception:
                             pass

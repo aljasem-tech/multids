@@ -214,17 +214,23 @@ def create_sync_connector(name: str, *args: Any, **kwargs: Any) -> Any:
 
 # Pre-register built-in connectors so they are available via the plugin API.
 from .connectors.athena import AthenaConnector  # noqa: E402
+from .connectors.azure_blob import AzureBlobConnector  # noqa: E402
+from .connectors.gcs import GCSConnector  # noqa: E402
 from .connectors.local import LocalConnector  # noqa: E402
 from .connectors.mssql import MSSQLConnector  # noqa: E402
 from .connectors.opensearch import OpenSearchConnector  # noqa: E402
 from .connectors.postgres import PostgreSQLConnector  # noqa: E402
+from .connectors.redis import RedisConnector  # noqa: E402
 from .connectors.s3 import S3Connector  # noqa: E402
 from .connectors.sql import MySQLConnector, SQLConnectorBase  # noqa: E402
 from .connectors.sync.athena import SyncAthenaConnector  # noqa: E402
+from .connectors.sync.azure_blob import SyncAzureBlobConnector  # noqa: E402
+from .connectors.sync.gcs import SyncGCSConnector  # noqa: E402
 from .connectors.sync.local import SyncLocalConnector  # noqa: E402
 from .connectors.sync.mssql import SyncMSSQLConnector  # noqa: E402
 from .connectors.sync.opensearch import SyncOpenSearchConnector  # noqa: E402
 from .connectors.sync.postgres import SyncPostgreSQLConnector  # noqa: E402
+from .connectors.sync.redis import SyncRedisConnector  # noqa: E402
 from .connectors.sync.s3 import SyncS3Connector  # noqa: E402
 from .connectors.sync.sql import SyncMySQLConnector, SyncSQLConnectorBase  # noqa: E402
 
@@ -246,6 +252,12 @@ _BACKEND_MAP: dict[type, str] = {
     SyncPostgreSQLConnector: "postgres",
     MSSQLConnector: "mssql",
     SyncMSSQLConnector: "mssql",
+    AzureBlobConnector: "azure",
+    SyncAzureBlobConnector: "azure",
+    GCSConnector: "gcs",
+    SyncGCSConnector: "gcs",
+    RedisConnector: "redis",
+    SyncRedisConnector: "redis",
 }
 
 for _name, _cls, _is_sync in [
@@ -265,6 +277,12 @@ for _name, _cls, _is_sync in [
     ("sync_postgres", SyncPostgreSQLConnector, True),
     ("mssql", MSSQLConnector, False),
     ("sync_mssql", SyncMSSQLConnector, True),
+    ("azure_blob", AzureBlobConnector, False),
+    ("sync_azure_blob", SyncAzureBlobConnector, True),
+    ("gcs", GCSConnector, False),
+    ("sync_gcs", SyncGCSConnector, True),
+    ("redis", RedisConnector, False),
+    ("sync_redis", SyncRedisConnector, True),
 ]:
     _capabilities = getattr(_cls, "capabilities", None)
     if _capabilities is not None and not isinstance(_capabilities, Capabilities):

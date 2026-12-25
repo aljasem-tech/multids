@@ -3,7 +3,7 @@
 ## Project Overview
 
 **multids** is an async multi-data-source connector library (Python 3.11+) providing pluggable I/O primitives for S3,
-OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, and local files. It emphasizes:
+Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, Redis, and local files. It emphasizes:
 
 - **Async-first design** with streaming reads/writes, plus a `Sync*` twin for every connector
 - **Protocol-based architecture** for extensibility
@@ -32,6 +32,9 @@ step when changing behaviour.
 
 - **`S3Connector`**: Multipart uploads with configurable `part_size` (8 MiB default), `min_multipart_upload_size` (5 MiB
   default), checkpoint-based resume via `checkpoint_path` parameter
+- **`AzureBlobConnector`** / **`GCSConnector`**: The S3 methods, implemented once in `_object_store.py`; each backend adds
+  only its own requests
+- **`RedisConnector`**: Values, cached lookups and publish/subscribe
 - **`LocalConnector`**: File I/O using `aiofiles` with a 64 KiB default read chunk size
 - **`SQLConnectorBase`** / **`MySQLConnector`**: Bulk operations via SQLAlchemy 2.0
 - **`PostgreSQLConnector`**: Uses `asyncpg` directly, with COPY-based bulk inserts (sync: `psycopg2`)

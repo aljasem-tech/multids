@@ -74,29 +74,21 @@ async def index_rows(batch):
 summary = await copy_records(mysql.fetch_rows("SELECT * FROM events"), index_rows, batch_size=500)
 ```
 
-### S3 JSONL to OpenSearch
+### JSON Lines from object storage to OpenSearch
 
 ```python
-import json
-
+from multids.jsonlines import read_json_lines
 from multids.workflows import copy_records
-
-async def json_lines():
-    remainder = b""
-    async for chunk in s3.read_stream("my-bucket", "exports/events.jsonl"):
-        lines = (remainder + chunk).split(b"\n")
-        remainder = lines.pop()
-        for line in lines:
-            if line:
-                yield json.loads(line)
-    if remainder:
-        yield json.loads(remainder)
 
 async def index_rows(batch):
     await opensearch.bulk_index("events", batch)
 
-summary = await copy_records(json_lines(), index_rows, batch_size=500)
+records = read_json_lines(s3, "my-bucket", "exports/events.jsonl")
+summary = await copy_records(records, index_rows, batch_size=500)
 ```
+
+`write_json_lines` does the opposite, and `JsonLinesSource` is a source for `transfer()`. They also work with Azure Blob
+Storage, Google Cloud Storage and local files.
 
 ## Transfer a table and resume after a failure
 

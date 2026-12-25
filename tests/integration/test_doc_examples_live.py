@@ -1,8 +1,9 @@
 """Run every Python example from the README and docs/, with real services where an example needs them.
 
 Addresses, buckets and table names are replaced by test ones. An example is skipped when its service is not configured:
-``MULTIDS_MYSQL_URL``, ``MULTIDS_POSTGRES_URL``, ``MULTIDS_MSSQL_DSN``, ``OPENSEARCH_URL`` and
-``MULTIDS_S3_TEST_BUCKET`` (with AWS credentials). Athena examples are only checked for syntax.
+``MULTIDS_MYSQL_URL``, ``MULTIDS_POSTGRES_URL``, ``MULTIDS_MSSQL_DSN``, ``OPENSEARCH_URL``, ``MULTIDS_REDIS_URL``,
+``MULTIDS_S3_TEST_BUCKET`` (with AWS credentials), ``MULTIDS_GCS_TEST_BUCKET``, and ``MULTIDS_AZURE_TEST_CONTAINER``
+with ``MULTIDS_AZURE_CONNECTION_STRING``. Athena examples are only checked for syntax.
 """
 
 from __future__ import annotations
@@ -36,10 +37,13 @@ SERVICES = {
     "mssql": (r"MSSQLConnector", "MULTIDS_MSSQL_DSN"),
     "opensearch": (r"\b(opensearch|oc)\b|OpenSearchConnector", "OPENSEARCH_URL"),
     "s3": (r"\bs3\b|S3Connector", "MULTIDS_S3_TEST_BUCKET"),
+    "azure": (r"AzureBlobConnector", "MULTIDS_AZURE_TEST_CONTAINER"),
+    "gcs": (r"GCSConnector", "MULTIDS_GCS_TEST_BUCKET"),
+    "redis": (r"RedisConnector", "MULTIDS_REDIS_URL"),
 }
 TABLES = {
     "users": "id INT, name VARCHAR(100)",
-    "orders": "id INT PRIMARY KEY, name VARCHAR(100), total DECIMAL(10, 2), created_at {timestamp}",
+    "orders": "id INT PRIMARY KEY, name VARCHAR(100), total DECIMAL(10, 2), created_at {timestamp}, user_id INT",
     "customers": "id INT PRIMARY KEY, full_name VARCHAR(100), email VARCHAR(100)",
     "events": "id INT PRIMARY KEY, name VARCHAR(100)",
 }
@@ -65,6 +69,8 @@ def _adapt(code: str, services: dict[str, str], suffix: str) -> str:
     code = re.sub(r"\"DRIVER=(?:[^\"]*\"\s*\")*[^\"]*\"", lambda _: repr(services["mssql"]), code)
     code = code.replace("http://localhost:9200", services.get("opensearch", ""))
     code = code.replace("my-bucket", services.get("s3", "")).replace("eu-central-1", "us-east-1")
+    code = code.replace("my-container", services.get("azure", "")).replace("my-gcs-data", services.get("gcs", ""))
+    code = code.replace("redis://localhost:6379/0", services.get("redis", ""))
     code = code.replace("my-index", f"my-index-{suffix}")
     for table in TABLES:
         code = re.sub(rf"\b{table}\b(?!\.)", f"{table}_{suffix}", code)
@@ -96,11 +102,19 @@ async def _connectors(services: dict[str, str]) -> dict[str, Any]:
         from multids.connectors.s3 import S3Connector
 
         connectors["s3"] = S3Connector(region_name="us-east-1")
+    if "azure" in services:
+        from multids.connectors.azure_blob import AzureBlobConnector
+
+        connectors["azure"] = AzureBlobConnector(os.environ["MULTIDS_AZURE_CONNECTION_STRING"])
+    if "gcs" in services:
+        from multids.connectors.gcs import GCSConnector
+
+        connectors["gcs"] = GCSConnector()
     return connectors
 
 
 async def _tables(connectors: dict[str, Any], suffix: str, *, create: bool) -> None:
-    rows = [{"id": i, "name": f"name {i}"} for i in range(5)]
+    rows: list[dict[str, Any]] = [{"id": i, "name": f"name {i}"} for i in range(5)]
     for database in ("mysql", "postgres", "mssql"):
         connector = connectors.get(database)
         if connector is None:
@@ -111,7 +125,8 @@ async def _tables(connectors: dict[str, Any], suffix: str, *, create: bool) -> N
                 timestamp = {"postgres": "TIMESTAMP", "mysql": "DATETIME", "mssql": "DATETIME2"}[database]
                 await connector.execute(f"CREATE TABLE {name} ({columns.format(timestamp=timestamp)})")
                 if table != "customers":
-                    await connector.write_records(name, rows)
+                    records = [{**row, "user_id": row["id"] % 2} for row in rows] if table == "orders" else rows
+                    await connector.write_records(name, records)
             else:
                 await connector.execute(f"DROP TABLE IF EXISTS {name}")
 
@@ -130,6 +145,9 @@ async def _setup(services: dict[str, str], suffix: str) -> None:
         await connectors["s3"].write_bytes(lines, bucket, f"exports/events_{suffix}.jsonl")
         await connectors["s3"].write_bytes(lines, bucket, "exports/events.jsonl")
         await connectors["s3"].write_bytes(b"x", bucket, "exports/old-file.json")
+    for store in {"azure", "gcs"} & connectors.keys():
+        await connectors[store].write_bytes(lines, services[store], "exports/events.jsonl")
+        await connectors[store].write_bytes(lines, services[store], f"exports/events_{suffix}.jsonl")
     if "opensearch" in connectors:
         await connectors["opensearch"].index_doc(f"my-index-{suffix}", {"name": "first"}, id="0")
         await connectors["opensearch"]._request("POST", f"/my-index-{suffix}/_refresh")
@@ -166,6 +184,7 @@ def test_example_runs(code: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         pytest.skip("Athena examples need an AWS account")
     services = _needed(code)
     suffix = uuid.uuid4().hex[:8]
+    monkeypatch.setenv("AZURE_STORAGE_CONNECTION_STRING", os.environ.get("MULTIDS_AZURE_CONNECTION_STRING", ""))
     monkeypatch.chdir(tmp_path)
 
     compiled = compile(_adapt(code, services, suffix), "example", "exec", flags=ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)

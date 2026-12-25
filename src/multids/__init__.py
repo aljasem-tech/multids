@@ -8,6 +8,7 @@ __all__ = [
     "errors",
     "health",
     "interfaces",
+    "jsonlines",
     "models",
     "plugins",
     "reliability",

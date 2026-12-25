@@ -151,6 +151,146 @@ async def main():
 asyncio.run(main())
 ```
 
+## Sync Azure Blob Storage and S3
+
+This copies new and changed objects. Swap the two stores to copy in the other direction. Google Cloud Storage works the
+same way with `GCSConnector`.
+
+```python
+import asyncio
+import os
+
+from multids.connectors.azure_blob import AzureBlobConnector
+from multids.connectors.s3 import S3Connector
+from multids.workflows import copy_stream
+
+
+async def sync(source, source_bucket, destination, destination_bucket, prefix):
+    existing = {item["Key"]: item async for item in destination.list_objects(destination_bucket, prefix)}
+    copied = 0
+    async for item in source.list_objects(source_bucket, prefix):
+        key, copy = item["Key"], existing.get(item["Key"])
+        if copy and copy["Size"] == item["Size"] and copy["LastModified"] >= item["LastModified"]:
+            continue
+        await copy_stream(
+            source, destination, source_args=(source_bucket, key), destination_args=(destination_bucket, key)
+        )
+        copied += 1
+    return copied
+
+
+async def main():
+    async with (
+        AzureBlobConnector(os.environ["AZURE_STORAGE_CONNECTION_STRING"]) as azure,
+        S3Connector() as s3,
+    ):
+        copied = await sync(azure, "my-container", s3, "my-bucket", "exports/")
+    print(f"Copied {copied} objects")
+
+
+asyncio.run(main())
+```
+
+Objects that were deleted in the source stay in the destination.
+
+## Google Cloud Storage to OpenSearch, and back
+
+`JsonLinesSource` reads a JSON Lines object record by record. The `id` of each record becomes the document `_id`.
+
+```python
+import asyncio
+
+from multids import transfer
+from multids.connectors.gcs import GCSConnector
+from multids.connectors.opensearch import OpenSearchConnector
+from multids.jsonlines import JsonLinesSource
+
+
+async def main():
+    async with GCSConnector() as gcs, OpenSearchConnector("http://localhost:9200") as opensearch:
+        result = await transfer(
+            JsonLinesSource(gcs, "my-gcs-data"),
+            opensearch,
+            source_target="exports/events.jsonl",
+            destination_target="events",
+            batch_size=500,
+            write_mode="upsert",
+        )
+    print(f"Indexed {result.records_copied} events")
+
+
+asyncio.run(main())
+```
+
+The other direction writes all documents of an index into one object:
+
+```python
+import asyncio
+
+from multids.connectors.gcs import GCSConnector
+from multids.connectors.opensearch import OpenSearchConnector
+from multids.jsonlines import write_json_lines
+
+
+async def main():
+    async with GCSConnector() as gcs, OpenSearchConnector("http://localhost:9200") as opensearch:
+
+        async def documents():
+            async for hit in opensearch.scroll("my-index", {"query": {"match_all": {}}}):
+                yield {"id": hit["_id"], **hit["_source"]}
+
+        count = await write_json_lines(gcs, documents(), "my-gcs-data", "backup/my-index.jsonl")
+    print(f"Saved {count} documents")
+
+
+asyncio.run(main())
+```
+
+## Cache lookups in Redis, and announce the result
+
+Each order needs the name of its customer. Redis keeps the names for five minutes, so the database is asked only once per
+customer. At the end, other programs that are subscribed to the channel `transfers` get a message.
+
+```python
+import asyncio
+import json
+
+from multids import transfer
+from multids.connectors.opensearch import OpenSearchConnector
+from multids.connectors.postgres import PostgreSQLConnector
+from multids.connectors.redis import RedisConnector
+
+
+async def main():
+    async with (
+        PostgreSQLConnector("postgresql://user:pass@localhost:5432/shop") as postgres,
+        OpenSearchConnector("http://localhost:9200") as opensearch,
+        RedisConnector("redis://localhost:6379/0") as redis,
+    ):
+
+        async def load_name(user_id):
+            async for row in postgres.fetch_rows("SELECT name FROM users WHERE id = :id", id=user_id):
+                return row["name"]
+
+        async def add_user_name(order):
+            user_id = order["user_id"]
+            name = await redis.cached(f"user-name:{user_id}", lambda: load_name(user_id), ttl=300)
+            return {**order, "user_name": name}
+
+        result = await transfer(
+            postgres,
+            opensearch,
+            source_target="SELECT id, user_id, total FROM orders ORDER BY id",
+            destination_target="orders",
+            transform=add_user_name,
+            write_mode="upsert",
+        )
+        await redis.publish("transfers", json.dumps({"name": "orders", "records": result.records_copied}))
+
+
+asyncio.run(main())
+```
+
 ## Use another database
 
 Only the connector changes; the rest of each program stays the same:

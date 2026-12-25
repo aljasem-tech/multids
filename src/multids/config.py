@@ -19,13 +19,19 @@ from typing import Any, Callable, Optional
 import yaml
 from pydantic import BaseModel, Field, model_validator
 
+from .connectors.azure_blob import AzureBlobConnector
+from .connectors.gcs import GCSConnector
 from .connectors.local import LocalConnector
 from .connectors.opensearch import OpenSearchConnector
 from .connectors.postgres import PostgreSQLConnector
+from .connectors.redis import RedisConnector
 from .connectors.s3 import S3Connector
+from .connectors.sync.azure_blob import SyncAzureBlobConnector
+from .connectors.sync.gcs import SyncGCSConnector
 from .connectors.sync.local import SyncLocalConnector
 from .connectors.sync.opensearch import SyncOpenSearchConnector
 from .connectors.sync.postgres import SyncPostgreSQLConnector
+from .connectors.sync.redis import SyncRedisConnector
 from .connectors.sync.s3 import SyncS3Connector
 from .contracts import PoolConfig
 
@@ -166,6 +172,82 @@ class SyncLocalConnectorSettings(BaseModel):
     base_path: Optional[str] = None
 
 
+class AzureBlobConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.azure_blob.AzureBlobConnector`."""
+
+    connection_string: Optional[str] = None
+    account_url: Optional[str] = None
+    credential: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
+    max_concurrency: int = 4
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 300.0
+
+
+class SyncAzureBlobConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.azure_blob.SyncAzureBlobConnector`."""
+
+    connection_string: Optional[str] = None
+    account_url: Optional[str] = None
+    credential: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
+    max_concurrency: int = 4
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 300.0
+
+
+class GCSConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.gcs.GCSConnector`."""
+
+    project: Optional[str] = None
+    credentials_path: Optional[str] = None
+    endpoint_url: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
+    max_concurrency: int = 4
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 300.0
+
+
+class SyncGCSConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.gcs.SyncGCSConnector`."""
+
+    project: Optional[str] = None
+    credentials_path: Optional[str] = None
+    endpoint_url: Optional[str] = None
+    part_size: int = 8 * 1024 * 1024
+    max_concurrency: int = 4
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 300.0
+
+
+class RedisConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.redis.RedisConnector`."""
+
+    url: str = "redis://localhost:6379/0"
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 30.0
+
+
+class SyncRedisConnectorSettings(BaseModel):
+    """Settings for :class:`~multids.connectors.sync.redis.SyncRedisConnector`."""
+
+    url: str = "redis://localhost:6379/0"
+    max_retries: int = 3
+    backoff_factor: float = 0.5
+    max_backoff: float = 30.0
+    timeout: Optional[float] = 30.0
+
+
 # ---------------------------------------------------------------------------
 # Connector registry
 # ---------------------------------------------------------------------------
@@ -181,7 +263,7 @@ class ConnectorConfig(BaseModel):
     ----------
     type:
         Connector backend identifier (e.g. ``s3``, ``opensearch``, ``postgres``,
-        ``local``, ``sync.s3``, ``sync.opensearch``, ``sync.postgres``,
+        ``local``, ``azure_blob``, ``gcs``, ``redis``, ``sync.s3``, ``sync.opensearch``, ``sync.postgres``,
         ``sync.local``).
     settings:
         Backend-specific settings passed to the connector constructor.
@@ -209,6 +291,9 @@ _ASYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
     "opensearch": (OpenSearchConnector, OpenSearchConnectorSettings),
     "postgres": (PostgreSQLConnector, PostgreSQLConnectorSettings),
     "local": (LocalConnector, LocalConnectorSettings),
+    "azure_blob": (AzureBlobConnector, AzureBlobConnectorSettings),
+    "gcs": (GCSConnector, GCSConnectorSettings),
+    "redis": (RedisConnector, RedisConnectorSettings),
 }
 
 #: Mapping from connector ``type`` to (sync connector class, settings class).
@@ -217,6 +302,9 @@ _SYNC_CONNECTOR_REGISTRY: dict[str, tuple[type, type[BaseModel]]] = {
     "sync.opensearch": (SyncOpenSearchConnector, SyncOpenSearchConnectorSettings),
     "sync.postgres": (SyncPostgreSQLConnector, SyncPostgreSQLConnectorSettings),
     "sync.local": (SyncLocalConnector, SyncLocalConnectorSettings),
+    "sync.azure_blob": (SyncAzureBlobConnector, SyncAzureBlobConnectorSettings),
+    "sync.gcs": (SyncGCSConnector, SyncGCSConnectorSettings),
+    "sync.redis": (SyncRedisConnector, SyncRedisConnectorSettings),
 }
 
 
@@ -368,6 +456,12 @@ __all__ = [
     "SyncPostgreSQLConnectorSettings",
     "LocalConnectorSettings",
     "SyncLocalConnectorSettings",
+    "AzureBlobConnectorSettings",
+    "SyncAzureBlobConnectorSettings",
+    "GCSConnectorSettings",
+    "SyncGCSConnectorSettings",
+    "RedisConnectorSettings",
+    "SyncRedisConnectorSettings",
     "ConnectorConfig",
     "MultidsConfig",
     "load_config",

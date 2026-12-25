@@ -3,6 +3,16 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.5 to 1.6
+
+No API was removed.
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| S3 and Athena retries | Rejected requests, such as a missing object or denied access, fail at once. Before, they were sent four times. Throttling and server errors are still retried. | Nothing, unless you relied on retries to wait until an object exists. |
+| S3 and Athena error types | Throttling and server errors raise `ConnectorConnectionError` instead of `ConnectorOperationError`. | Check code that catches `ConnectorOperationError` for them. |
+| Sync S3 `write_stream()` | It is no longer repeated after an error, because the stream is already used up. | Catch the error and call it again with a new stream. |
+
 ## From 1.4 to 1.5
 
 | Area | What changed | What to do |

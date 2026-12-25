@@ -14,9 +14,13 @@ Add the extras for the backends you need:
 ```bash
 pip install 'multids[local]'          # local files (aiofiles)
 pip install 'multids[s3]'             # Amazon S3 + local files
+pip install 'multids[azure]'          # Azure Blob Storage
+pip install 'multids[gcs]'            # Google Cloud Storage
 pip install 'multids[opensearch]'     # OpenSearch / Elasticsearch
 pip install 'multids[mysql]'          # MySQL (asyncmy + SQLAlchemy)
+pip install 'multids[postgres]'       # PostgreSQL (asyncpg + psycopg2)
 pip install 'multids[sqlserver]'      # SQL Server (requires an ODBC driver)
+pip install 'multids[redis]'          # Redis
 pip install 'multids[all]'            # everything
 ```
 

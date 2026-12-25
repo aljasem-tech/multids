@@ -12,14 +12,17 @@ removal.
 |-------------|-------|------|------------------|------------------------------------------------------------------------|----------------------------------------------------------|
 | Local files | Yes   | Yes  | `local`          | `Async/SyncObjectStorage`                                              | Async mode uses `aiofiles`.                              |
 | Amazon S3   | Yes   | Yes  | `s3`             | `Async/SyncObjectStorage`                                              | Async multipart/resume support.                          |
+| Azure Blob Storage | Yes | Yes | `azure`       | `Async/SyncObjectStorage`                                              | Same methods as S3; concurrent block uploads.            |
+| Google Cloud Storage | Yes | Yes | `gcs`       | `Async/SyncObjectStorage`                                              | Same methods as S3. Google's library is synchronous, so async mode uses threads. |
 | OpenSearch  | Yes   | Yes  | `opensearch`     | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Compatible with Elasticsearch-style APIs.                |
 | Athena (experimental) | Yes | Yes | `s3` / `sync`    | `Async/SyncRecordReader`                                               | Read-only; requires AWS credentials and an output location. |
 | MySQL       | Yes   | Yes  | `mysql` / `sync` | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses SQLAlchemy plus asyncmy or PyMySQL.                 |
 | PostgreSQL  | Yes   | Yes  | `postgres`       | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Uses asyncpg (async) / psycopg2 (sync); native COPY bulk insert. |
 | SQL Server  | Yes   | Yes  | `sqlserver`      | `Async/SyncRecordReader`, `Async/SyncRecordWriter`                     | Requires an OS ODBC driver.                              |
+| Redis       | Yes   | Yes  | `redis`          | `Async/SyncObjectStorage`                                              | Values, cached lookups, publish/subscribe. Not meant for bulk transfers. |
 
 Athena is **experimental**: its unit tests use a fake client, and it is not tested against AWS in CI. All other
-connectors are tested against a real service on every change.
+connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.
 
 Every connector conforms to the capability protocols in `multids.contracts`: object-storage connectors implement
 `read_object`, `write_object`, `list_object_page`, and `delete_object_ref`; record connectors implement `stream_records`
@@ -53,6 +56,9 @@ services:
 | MySQL      | `mysql:8.0` container                     | 3.11–3.13       | Unicode, pagination, large streams, failure recovery |
 | PostgreSQL | `postgres:16` container                    | 3.11–3.13       | Unicode, COPY bulk insert, NULL handling, streaming |
 | SQL Server | `mssql/server:2022-latest` container      | 3.11–3.13       | ODBC driver installed in CI              |
+| Azure Blob Storage | Azurite (emulator)                | 3.11–3.13       | Every size, failed and cancelled uploads, replaced objects, presigned URLs |
+| Google Cloud Storage | `fake-gcs-server` (emulator)    | 3.11–3.13       | As Azure; presigned URLs are checked offline |
+| Redis      | `redis:7` container                       | 3.11–3.13       | Expiry, listing, cached lookups, messages, lost connections |
 | OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.13       | Bulk, scroll pagination, large loads, failure recovery |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
 | Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs |

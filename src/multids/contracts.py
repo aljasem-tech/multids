@@ -42,6 +42,14 @@ class ObjectPage:
 
 
 @dataclass(frozen=True)
+class RedisMessage:
+    """A message received from a Redis channel."""
+
+    channel: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class WriteResult:
     items_written: int = 1
     bytes_written: Optional[int] = None

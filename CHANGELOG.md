@@ -7,6 +7,23 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Azure Blob Storage:** `AzureBlobConnector` and `SyncAzureBlobConnector`, with the methods of the S3 connector. Install `multids[azure]`.
+- **Google Cloud Storage:** `GCSConnector` and `SyncGCSConnector`, with the methods of the S3 connector. Install `multids[gcs]`.
+- **Redis:** `RedisConnector` and `SyncRedisConnector` for values with an expiry, cached lookups with `cached()`, and messages with `publish()` and `subscribe()`. Install `multids[redis]`.
+- **`multids.jsonlines`** reads and writes JSON Lines objects as records. `JsonLinesSource` makes them a source for `transfer()`.
+
+### Changed
+
+- S3 and Athena no longer retry requests that the service rejected, such as a missing object. They now fail at once.
+- S3 and Athena raise `ConnectorConnectionError` for throttling and server errors, instead of `ConnectorOperationError`.
+
+### Fixed
+
+- **Sync S3 `write_stream()` could store an incomplete object:** after an error in the middle of an upload, the retry sent only the rest of the stream. It is no longer retried.
+- Sync S3 `read_json()` raises the errors of `multids.errors`, and is retried after a connection error.
+
 ## [1.5.0] - 2026-12-25
 
 ### Added

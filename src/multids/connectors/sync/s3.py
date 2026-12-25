@@ -21,7 +21,7 @@ from ...contracts import (
 from ...error_mapping import map_botocore_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, SyncReadable, SyncWritable
-from ...reliability import RetryConfig, run_operation_sync
+from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...telemetry import Telemetry
 
 _BACKEND = "s3"
@@ -194,6 +194,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             operation_name="s3.delete_object",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
 
     def delete_objects(self, bucket: str, keys: Iterable[str]) -> BulkWriteResult:
@@ -231,6 +232,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
                 operation_name="s3.delete_objects",
                 telemetry=self.telemetry,
                 resource=bucket,
+                retry_if=is_connection_failure,
             )
             count += len(batch)
         return BulkWriteResult(items_written=count - len(failures), failed_items=tuple(failures))
@@ -281,6 +283,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             operation_name="s3.list_object_page",
             telemetry=self.telemetry,
             resource=self._bucket(prefix),
+            retry_if=is_connection_failure,
         )
 
     def delete_object_ref(self, ref: ObjectRef) -> WriteResult:
@@ -314,6 +317,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             operation_name="s3.get_object",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
         stream = response["Body"]
 
@@ -355,15 +359,8 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
         key: str,
         hook: Optional[SyncContentHook] = None,
     ) -> Any:
-        # Do not use read_bytes hook logic, we apply hook to the object
-        buf = bytearray()
-        # Call internal read_stream without hook to get raw bytes
-        response = self._client.get_object(Bucket=bucket, Key=key)
-        for chunk in response["Body"].iter_chunks():
-            buf.extend(chunk)
-
-        data = bytes(buf)
-        obj = json.loads(data.decode("utf-8"))
+        # The hook receives the parsed object, not the bytes.
+        obj = json.loads(self.read_bytes(bucket, key).decode("utf-8"))
 
         if hook:
             obj = hook.post_read(obj)
@@ -400,6 +397,8 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             backend=_BACKEND,
             operation_name="s3.upload_fileobj",
             telemetry=self.telemetry,
+            # The stream is consumed by the first attempt; another one would store an incomplete object.
+            retry=False,
             resource=f"{bucket}/{key}",
         )
 
@@ -435,6 +434,7 @@ class SyncS3Connector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWri
             operation_name="s3.put_object",
             telemetry=self.telemetry,
             resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
         )
 
     def write_json(

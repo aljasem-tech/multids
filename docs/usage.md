@@ -119,6 +119,103 @@ for key in s3.list_keys("my-bucket", prefix="exports/"):
 s3.close()
 ```
 
+## Azure Blob Storage and Google Cloud Storage
+
+Both connectors have the same methods as `S3Connector`. A `bucket` is called container on Azure.
+
+```python
+import asyncio
+import os
+
+from multids.connectors.azure_blob import AzureBlobConnector
+
+
+async def main():
+    async with AzureBlobConnector(os.environ["AZURE_STORAGE_CONNECTION_STRING"]) as azure:
+        await azure.write_json({"message": "Hello"}, "my-container", "greeting.json")
+        print(await azure.read_json("my-container", "greeting.json"))
+
+        async for key in azure.list_keys("my-container", prefix="exports/"):
+            print(key)
+
+
+asyncio.run(main())
+```
+
+```python
+import asyncio
+
+from multids.connectors.gcs import GCSConnector
+
+
+async def main():
+    async def numbers():
+        for number in range(1_000):
+            yield f"{number}\n".encode()
+
+    async with GCSConnector() as gcs:
+        await gcs.write_stream(numbers(), "my-gcs-data", "numbers.txt")
+        async for chunk in gcs.read_stream("my-gcs-data", "numbers.txt"):
+            print(len(chunk))
+
+
+asyncio.run(main())
+```
+
+An upload of any size needs only a few parts in memory, and the object appears when it is complete. If an upload fails, an
+existing object keeps its content. If an object is replaced while it is read, the read fails instead of mixing both
+versions.
+
+**Credentials**
+
+| Backend | Options |
+|---------|---------|
+| Azure   | A connection string, or `account_url` with `credential`: an account key, a SAS token, or an object from `azure.identity.aio` (`azure.identity` for the sync connector) |
+| Google  | The default credentials of the environment, `credentials_path` for a service account key file, or a `credentials` object |
+
+**Presigned URLs** need an account key on Azure, and a service account key on Google. An upload to a URL from Azure must
+send the header `x-ms-blob-type: BlockBlob`.
+
+**Emulators:** use the connection string of Azurite, or set `STORAGE_EMULATOR_HOST` for `fake-gcs-server`.
+
+The sync versions are `SyncAzureBlobConnector` and `SyncGCSConnector` in `multids.connectors.sync`.
+
+## Redis: values, cached lookups and messages
+
+```python
+import asyncio
+
+from multids.connectors.redis import RedisConnector
+
+
+async def load_settings():
+    print("Loading...")  # only when the value is not cached
+    return {"currency": "EUR"}
+
+
+async def main():
+    async with RedisConnector("redis://localhost:6379/0") as redis:
+        await redis.set("last-run", "2026-01-01", ttl=3600)
+        print(await redis.get("last-run"))
+
+        for _ in range(2):
+            print(await redis.cached("settings", load_settings, ttl=60))
+
+        async with redis.subscribe("transfers") as messages:
+            await redis.publish("transfers", "orders finished")
+            async for message in messages:
+                print(message.channel, message.data)
+                break
+
+
+asyncio.run(main())
+```
+
+- `cached()` returns the JSON form of the value, so a decimal or a date comes back as text, whether it was cached or not.
+- Redis does not store messages. A program that is not connected misses them.
+- `subscribe()` raises `ConnectorConnectionError` when the connection is lost, because messages may be missing.
+- `publish()` is never repeated automatically, so no message is sent twice.
+
 ## OpenSearch: streaming search results
 
 ```python

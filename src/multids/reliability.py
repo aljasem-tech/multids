@@ -239,6 +239,11 @@ def _emit_retry(
     return hook
 
 
+def is_connection_failure(exc: Exception) -> bool:
+    """Return True for errors worth retrying: the backend was unreachable, overloaded or failing."""
+    return isinstance(exc, ConnectorConnectionError)
+
+
 async def run_operation(
     operation: Callable[[], Awaitable[T]],
     *,
