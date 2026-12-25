@@ -5,6 +5,9 @@ What to check when you upgrade `multids`. Find your current version and read eve
 
 ## From 1.7 to 1.8
 
+**If you copied data out of OpenSearch with an earlier version, compare the number of records with the
+source**, and copy again if some are missing.
+
 | Area | What changed | What to do |
 |------|--------------|------------|
 | OpenSearch `scroll()`, `search_after()` and `read()` | If OpenSearch could search only some shards, or timed out, they raise `ConnectorOperationError`. Before, the other records were missing without a notice. | Nothing, or handle the error like any other failed search. |

@@ -20,7 +20,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
-- **OpenSearch results could be incomplete without an error:** `scroll()`, `search_after()` and `read()` now raise `ConnectorOperationError` if OpenSearch could not search every shard or timed out.
+- **OpenSearch results could be incomplete without an error:** `scroll()`, `search_after()` and `read()` now raise `ConnectorOperationError` if OpenSearch could not search every shard or timed out. **If you copied data out of OpenSearch with an earlier version, compare the number of records with the source**, and copy again if some are missing.
 - Athena results lost a row at the start of a page if its first value was the name of the first column.
 
 ## [1.7.0] - 2026-12-25
