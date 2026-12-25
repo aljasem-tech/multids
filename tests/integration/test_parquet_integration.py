@@ -62,7 +62,9 @@ async def test_object_storage(store: str):
         from multids.connectors.s3 import S3Connector
 
         bucket = os.environ["MULTIDS_S3_TEST_BUCKET"]
-        connector = S3Connector(os.environ.get("AWS_REGION", "us-east-1"), endpoint_url=os.environ["AWS_ENDPOINT_URL"])
+        connector = S3Connector(
+            os.environ.get("AWS_REGION", "us-east-1"), endpoint_url=os.environ.get("AWS_ENDPOINT_URL")
+        )
     else:
         from test_object_stores_integration import _connector
 

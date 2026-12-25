@@ -23,7 +23,7 @@ removal.
 
 The `parquet` extra adds [Parquet files](usage.md#parquet-files) to S3, Azure, Google Cloud and local files.
 
-Athena is **experimental**: its unit tests use a fake client, and it is not tested against AWS in CI. All other
+Athena is **experimental**: its unit tests use a fake client, and it has not been tested against AWS. All other
 connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.
 
 The Azure Blob Storage and Google Cloud Storage connectors have only been tested against emulators, not against the real
@@ -68,7 +68,9 @@ services:
 | Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.13       | Reading and rotation; each database is also tested with a changed password |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
 | Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs, and the Docker Compose example |
-| Athena     | AWS (repository secrets)                  | 3.11            | Opt-in; skips when secrets are absent     |
+
+The `Cloud Tests` workflow runs the tests for S3, Athena, AWS Secrets Manager, Azure and Google Cloud against real
+accounts. It is prepared, but no account is connected yet; see [Cloud tests](cloud-tests.md).
 
 Integration tests live in `tests/integration/` and are marked `real_integration`.
 They skip cleanly when the required environment variables are not set, so they

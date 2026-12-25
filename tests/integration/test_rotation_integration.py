@@ -6,12 +6,13 @@ import asyncio
 import os
 import re
 import uuid
-from typing import Any
+from typing import Any, Callable
 
 import pytest
 from sql_backends import BACKENDS, VARIABLES, collect, connect, resolve
 
 from multids.contracts import PoolConfig
+from multids.errors import ConnectorError
 from multids.secret_providers import AWSSecret, SecretProvider, VaultSecret
 
 pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
@@ -129,11 +130,26 @@ async def test_aws():
         pytest.skip("MULTIDS_SECRETS_MANAGER_TEST is not set")
     import boto3
 
-    name = f"it-{uuid.uuid4()}"
+    name = f"multids-it-{uuid.uuid4()}"
     client = boto3.client("secretsmanager")
     client.create_secret(Name=name, SecretString='{"password": "first"}')
-    provider = AWSSecret(name, field="password")
-    assert provider() == "first"
-    client.put_secret_value(SecretId=name, SecretString='{"password": "second"}')
-    assert provider.renew("first") == "second"
-    client.delete_secret(SecretId=name, ForceDeleteWithoutRecovery=True)
+    try:
+        provider = AWSSecret(name, field="password")
+
+        async def until(read: Callable[[], Any], expected: str) -> None:
+            """A change can take a few seconds until AWS returns it everywhere."""
+            for _ in range(20):
+                try:
+                    if read() == expected:
+                        return
+                except ConnectorError:
+                    pass
+                await asyncio.sleep(1)
+            assert read() == expected
+
+        await until(provider, "first")
+        client.put_secret_value(SecretId=name, SecretString='{"password": "second"}')
+        await until(lambda: provider.renew("first"), "second")
+        assert provider() == "second"
+    finally:
+        client.delete_secret(SecretId=name, ForceDeleteWithoutRecovery=True)

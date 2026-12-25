@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
-from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional
+from typing import Any, AsyncIterator, Dict, Iterable, Iterator, List, Mapping, Optional
 
 from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, WriteResult
 from ..error_mapping import map_botocore_error
@@ -12,6 +12,20 @@ from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..telemetry import Telemetry
 
 _BACKEND = "athena"
+
+
+def result_columns(result_set: Mapping[str, Any]) -> List[str]:
+    """Return the column names of a page of ``get_query_results``."""
+    return [column.get("Name") for column in result_set.get("ResultSetMetadata", {}).get("ColumnInfo", [])]
+
+
+def result_records(result_set: Mapping[str, Any], columns: List[str], *, is_first: bool) -> Iterator[Dict[str, Any]]:
+    """Yield the rows of a page. The first page of a ``SELECT`` starts with the column names, which are left out."""
+    rows = [[cell.get("VarCharValue") for cell in row.get("Data", [])] for row in result_set.get("Rows", [])]
+    if is_first and rows and columns and rows[0] == columns:
+        del rows[0]
+    for values in rows:
+        yield dict(zip(columns, values)) if columns else {str(i): value for i, value in enumerate(values)}
 
 
 class AthenaError(ConnectorOperationError):
@@ -54,9 +68,13 @@ class AthenaConnector(AsyncConnectorContext, Connector):
         max_backoff: float = 30.0,
         timeout: float | None = 60.0,
         telemetry: Telemetry | None = None,
+        database: Optional[str] = None,
+        output_location: Optional[str] = None,
     ):
         self.region_name = region_name
         self.workgroup = workgroup
+        self.database = database
+        self.output_location = output_location
         self.poll_interval = poll_interval
         self.max_wait = max_wait
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
@@ -127,7 +145,13 @@ class AthenaConnector(AsyncConnectorContext, Connector):
         output_location: Optional[str] = None,
         encryption_configuration: Optional[Dict] = None,
     ) -> str:
-        """Start an Athena query execution and return the execution id."""
+        """Start an Athena query execution and return the execution id.
+
+        ``database`` and ``output_location`` replace those of the connector. A
+        query needs an output location, unless its workgroup has one.
+        """
+        database = database or self.database
+        output_location = output_location or self.output_location
         client = await self._get_client()
         params: Dict[str, Any] = {"QueryString": sql}
         if database:
@@ -201,7 +225,7 @@ class AthenaConnector(AsyncConnectorContext, Connector):
             await asyncio.sleep(self.poll_interval)
             elapsed += self.poll_interval
 
-    async def get_results(self, query_execution_id: str) -> AsyncIterator[Dict[str, Any]]:  # noqa: C901
+    async def get_results(self, query_execution_id: str) -> AsyncIterator[Dict[str, Any]]:
         """Yield rows from `get_query_results` as dictionaries keyed by column name."""
         client = await self._get_client()
         paginator_token = None
@@ -233,28 +257,9 @@ class AthenaConnector(AsyncConnectorContext, Connector):
             )
 
             result_set = resp.get("ResultSet", {})
-            metadata = result_set.get("ResultSetMetadata", {})
-            col_info = metadata.get("ColumnInfo", [])
-            if not columns and col_info:
-                columns = [cinfo.get("Name") for cinfo in col_info]
-
-            rows = result_set.get("Rows", [])
-            # skip header row if present
-            first_row_data = rows[0].get("Data", []) if rows else []
-            header_detected = (
-                bool(columns)
-                and bool(first_row_data)
-                and all("VarCharValue" in cell for cell in first_row_data)
-                and first_row_data[0].get("VarCharValue") == columns[0]
-            )
-            start = 1 if header_detected else 0
-            for r in rows[start:]:
-                data = r.get("Data", [])
-                values = [d.get("VarCharValue") for d in data]
-                if columns:
-                    yield dict(zip(columns, values))
-                else:
-                    yield {str(i): v for i, v in enumerate(values)}
+            columns = columns or result_columns(result_set)
+            for record in result_records(result_set, columns, is_first=paginator_token is None):
+                yield record
 
             paginator_token = resp.get("NextToken")
             if not paginator_token:

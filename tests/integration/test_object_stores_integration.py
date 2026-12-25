@@ -1,7 +1,8 @@
 """Live tests for Azure Blob Storage and Google Cloud Storage, async and sync, against the real services or emulators.
 
-* Azure (Azurite): ``MULTIDS_AZURE_CONNECTION_STRING`` and ``MULTIDS_AZURE_TEST_CONTAINER``
-* Google (fake-gcs-server): ``MULTIDS_GCS_TEST_BUCKET``, and ``STORAGE_EMULATOR_HOST`` for an emulator
+* Azure: ``MULTIDS_AZURE_TEST_CONTAINER``, and ``MULTIDS_AZURE_CONNECTION_STRING`` (Azurite) or
+  ``MULTIDS_AZURE_ACCOUNT_URL`` with ``azure-identity`` (a real account)
+* Google: ``MULTIDS_GCS_TEST_BUCKET``, and ``STORAGE_EMULATOR_HOST`` for an emulator
 
 The container and the bucket must exist.
 """
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import importlib
 import inspect
 import os
 import uuid
@@ -35,6 +37,7 @@ pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
 KIB = 1024
 PART = 256 * KIB
 STORES = ["azure", "gcs"]
+ACCOUNT_URL = "MULTIDS_AZURE_ACCOUNT_URL"
 both = pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
 stores = pytest.mark.parametrize("store", STORES)
 
@@ -42,11 +45,15 @@ stores = pytest.mark.parametrize("store", STORES)
 def _connector(store: str, is_async: bool = True, **options: Any) -> tuple[Any, str]:
     options = {"part_size": PART, **options}
     if store == "azure":
-        connection, bucket = os.environ.get("MULTIDS_AZURE_CONNECTION_STRING"), "MULTIDS_AZURE_TEST_CONTAINER"
-        if not connection or not os.environ.get(bucket):
+        connection, account = os.environ.get("MULTIDS_AZURE_CONNECTION_STRING"), os.environ.get(ACCOUNT_URL)
+        bucket = os.environ.get("MULTIDS_AZURE_TEST_CONTAINER")
+        if not bucket or not (connection or account):
             pytest.skip("Azure Blob Storage is not configured")
         cls: Any = AzureBlobConnector if is_async else SyncAzureBlobConnector
-        return cls(connection, **options), os.environ[bucket]
+        if connection:
+            return cls(connection, **options), bucket
+        identity: Any = importlib.import_module("azure.identity.aio" if is_async else "azure.identity")
+        return cls(account_url=account, credential=identity.DefaultAzureCredential(), **options), bucket
     if not os.environ.get("MULTIDS_GCS_TEST_BUCKET"):
         pytest.skip("Google Cloud Storage is not configured")
     cls = GCSConnector if is_async else SyncGCSConnector
@@ -131,15 +138,16 @@ async def test_names_json_and_listing(store: str, is_async: bool):
 @both
 async def test_missing_objects_and_buckets(store: str, is_async: bool):
     connector, bucket = _connector(store, is_async)
+    no_bucket = f"multids-{uuid.uuid4()}"
     try:
         with pytest.raises(ConnectorOperationError):
             await _get(connector.read_bytes(bucket, "it-missing"))
         await _get(connector.delete_object(bucket, "it-missing"))
         assert (await _get(connector.delete_objects(bucket, ["it-missing-1", "it-missing-2"]))).items_written == 2
         with pytest.raises(ConnectorOperationError):
-            await _get(connector.write_bytes(b"x", "multids-no-such-bucket", "key"))
+            await _get(connector.write_bytes(b"x", no_bucket, "key"))
         with pytest.raises(ConnectorOperationError):
-            await _get(connector.write_stream(_stream([b"x" * PART] * 3, is_async), "multids-no-such-bucket", "key"))
+            await _get(connector.write_stream(_stream([b"x" * PART] * 3, is_async), no_bucket, "key"))
     finally:
         await _get(connector.close())
 
@@ -236,6 +244,8 @@ async def test_many_copies_inside_one_store_at_the_same_time(store: str):
 async def test_presigned_urls(store: str):
     if store == "gcs":
         pytest.skip("signed Google URLs need a service account; covered by a unit test")
+    if not os.environ.get("MULTIDS_AZURE_CONNECTION_STRING") and os.environ.get(ACCOUNT_URL):
+        pytest.skip("Azure presigned URLs need an account key, which the sign-in does not have")
     connector, bucket = _connector(store)
     key = f"it-{uuid.uuid4()} ü.txt"
     try:

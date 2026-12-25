@@ -1,0 +1,107 @@
+name: Cloud Tests
+
+# Tests against real accounts. docs/cloud-tests.md describes the setup. A cloud without variables is skipped.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 4 * * 1"
+
+permissions:
+  contents: read
+  id-token: write # To sign in to the clouds without stored keys.
+
+concurrency: cloud-tests
+
+jobs:
+  aws:
+    name: S3, Athena and Secrets Manager
+    if: vars.CLOUD_AWS_ROLE != ''
+    runs-on: ubuntu-latest
+    environment: cloud
+    timeout-minutes: 30
+    env:
+      AWS_REGION: ${{ vars.CLOUD_AWS_REGION }}
+      MULTIDS_S3_TEST_BUCKET: ${{ vars.CLOUD_AWS_BUCKET }}
+      MULTIDS_ATHENA_DATABASE: multids_it
+      MULTIDS_ATHENA_WORKGROUP: multids-it
+      MULTIDS_ATHENA_OUTPUT_LOCATION: s3://${{ vars.CLOUD_AWS_BUCKET }}/athena/
+      MULTIDS_SECRETS_MANAGER_TEST: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[s3,sync,local,parquet] pytest "pytest-asyncio==0.23.8"
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.CLOUD_AWS_ROLE }}
+          aws-region: ${{ vars.CLOUD_AWS_REGION }}
+      - name: S3
+        run: >
+          pytest tests/integration/test_s3_integration.py tests/integration/test_s3_real.py
+          tests/integration/test_resume_integration.py tests/integration/test_parquet_integration.py
+          -k "s3 or object_storage" -q -rs
+      - name: Athena
+        if: ${{ !cancelled() }}
+        run: pytest tests/integration/test_athena_integration.py -q -rs
+      - name: Secrets Manager
+        if: ${{ !cancelled() }}
+        run: pytest tests/integration/test_rotation_integration.py -k aws -q -rs
+
+  azure:
+    name: Azure Blob Storage
+    if: vars.CLOUD_AZURE_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    environment: cloud
+    timeout-minutes: 30
+    env:
+      MULTIDS_AZURE_ACCOUNT_URL: ${{ vars.CLOUD_AZURE_ACCOUNT_URL }}
+      MULTIDS_AZURE_TEST_CONTAINER: ${{ vars.CLOUD_AZURE_CONTAINER }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[azure,gcs,s3,local,parquet] azure-identity pytest "pytest-asyncio==0.23.8"
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.CLOUD_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.CLOUD_AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.CLOUD_AZURE_SUBSCRIPTION_ID }}
+      - name: Azure Blob Storage
+        run: >
+          pytest tests/integration/test_object_stores_integration.py tests/integration/test_resume_integration.py
+          tests/integration/test_parquet_integration.py -k azure -q -rs
+
+  google:
+    name: Google Cloud Storage
+    if: vars.CLOUD_GOOGLE_PROVIDER != ''
+    runs-on: ubuntu-latest
+    environment: cloud
+    timeout-minutes: 30
+    env:
+      MULTIDS_GCS_TEST_BUCKET: ${{ vars.CLOUD_GOOGLE_BUCKET }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[azure,gcs,s3,local,parquet] pytest "pytest-asyncio==0.23.8"
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.CLOUD_GOOGLE_PROJECT }}
+          workload_identity_provider: ${{ vars.CLOUD_GOOGLE_PROVIDER }}
+          service_account: ${{ vars.CLOUD_GOOGLE_SERVICE_ACCOUNT }}
+      - name: Google Cloud Storage
+        run: >
+          pytest tests/integration/test_object_stores_integration.py tests/integration/test_resume_integration.py
+          tests/integration/test_parquet_integration.py -k "gcs or gzip" -q -rs

@@ -1,94 +1,105 @@
-"""Opt-in integration coverage for Amazon Athena.
+"""Live tests for Amazon Athena, async and sync. ``docs/cloud-tests.md`` describes the setup.
 
-Required environment:
-
-* ``MULTIDS_ATHENA_DATABASE`` - database that the caller may create tables in
-* ``MULTIDS_ATHENA_OUTPUT_LOCATION`` - ``s3://bucket/prefix/`` for query results
-* ``MULTIDS_ATHENA_REGION`` (or ``AWS_REGION``)
-* standard AWS credentials
-* ``MULTIDS_ATHENA_WORKGROUP`` - optional workgroup
-
-Scenarios: authentication, DDL + Unicode, streamed results, cleanup and failure
-recovery (invalid SQL surfaces a typed error).
+* ``MULTIDS_ATHENA_DATABASE``: a database in which tables can be created
+* ``MULTIDS_ATHENA_OUTPUT_LOCATION``: ``s3://bucket/prefix/`` for the results and the test tables
+* ``MULTIDS_ATHENA_WORKGROUP``: optional
+* ``AWS_REGION`` and AWS credentials
 """
 
 from __future__ import annotations
 
+import inspect
 import os
 import uuid
+from typing import Any
 
 import pytest
 
 from multids.connectors.athena import AthenaConnector
+from multids.connectors.sync.athena import SyncAthenaConnector
 from multids.errors import ConnectorError
 
-pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
+pytestmark = [
+    pytest.mark.real_integration,
+    pytest.mark.asyncio,
+    pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"]),
+]
 
 
-def _connector() -> AthenaConnector | None:
-    database = os.environ.get("MULTIDS_ATHENA_DATABASE")
-    output = os.environ.get("MULTIDS_ATHENA_OUTPUT_LOCATION")
+def _connector(is_async: bool) -> Any:
+    database, output = os.environ.get("MULTIDS_ATHENA_DATABASE"), os.environ.get("MULTIDS_ATHENA_OUTPUT_LOCATION")
     if not database or not output:
-        return None
-    return AthenaConnector(
-        region_name=os.environ.get("MULTIDS_ATHENA_REGION") or os.environ.get("AWS_REGION"),
-        workgroup=os.environ.get("MULTIDS_ATHENA_WORKGROUP") or None,
-        timeout=120.0,
-        max_wait=600.0,
+        pytest.skip("MULTIDS_ATHENA_DATABASE and MULTIDS_ATHENA_OUTPUT_LOCATION are not set")
+    cls: Any = AthenaConnector if is_async else SyncAthenaConnector
+    return cls(
+        os.environ.get("AWS_REGION"),
+        os.environ.get("MULTIDS_ATHENA_WORKGROUP") or None,
+        database=database,
+        output_location=output,
     )
 
 
-def _database() -> str:
-    return os.environ["MULTIDS_ATHENA_DATABASE"]
+async def _get(value: Any) -> Any:
+    if inspect.isasyncgen(value):
+        return [item async for item in value]
+    if inspect.isgenerator(value):
+        return list(value)
+    return await value if inspect.isawaitable(value) else value
 
 
-def _qualified(table: str) -> str:
-    return f"{_database()}.{table}"
+async def _run(connector: Any, statement: str) -> None:
+    result = await _get(connector.wait_query(await _get(connector.start_query(statement))))
+    status = result["QueryExecution"]["Status"]
+    assert status["State"] == "SUCCEEDED", status
 
 
-async def test_athena_ping_and_unicode_ctas():
-    connector = _connector()
-    if connector is None:
-        pytest.skip("Set MULTIDS_ATHENA_DATABASE and MULTIDS_ATHENA_OUTPUT_LOCATION to run Athena tests")
-
-    output = os.environ["MULTIDS_ATHENA_OUTPUT_LOCATION"].rstrip("/")
+async def test_a_table(is_async: bool):
+    connector = _connector(is_async)
     table = f"multids_it_{uuid.uuid4().hex[:12]}"
+    location = f"{os.environ['MULTIDS_ATHENA_OUTPUT_LOCATION'].rstrip('/')}/{table}/"
     try:
-        assert await connector.ping() is True
-
-        # CTAS with Unicode content.
-        await connector.start_query(
-            f"CREATE TABLE {_qualified(table)} "
-            f"WITH (format='PARQUET', external_location='{output}/{table}/') AS "
-            "SELECT 1 AS id, 'héllo 世界' AS name"
+        assert await _get(connector.ping()) is True
+        await _run(
+            connector,
+            f"CREATE TABLE {table} WITH (format = 'PARQUET', external_location = '{location}') AS "
+            "SELECT * FROM (VALUES (1, 'héllo 世界', DECIMAL '1.50', true), (2, NULL, NULL, NULL)) "
+            "AS t (id, name, price, ok)",
         )
-        # Wait for completion by polling the most recent execution is awkward;
-        # instead run a query that implicitly waits for the table to exist.
-        rows = await connector.fetch_all(f"SELECT id, name FROM {_qualified(table)}")
-        assert rows == [{"id": "1", "name": "héllo 世界"}]
+        rows = await _get(connector.read(f"SELECT * FROM {table} ORDER BY id"))
+        # Athena returns every value as text.
+        assert rows == [
+            {"id": "1", "name": "héllo 世界", "price": "1.50", "ok": "true"},
+            {"id": "2", "name": None, "price": None, "ok": None},
+        ]
+        assert table in [next(iter(row.values())) for row in await _get(connector.query_stream("SHOW TABLES"))]
     finally:
         try:
-            qid = await connector.start_query(f"DROP TABLE IF EXISTS {_qualified(table)}")
-            await connector.wait_query(qid)
-        except Exception:
-            pass
-        await connector.close()
+            await _run(connector, f"DROP TABLE IF EXISTS {table}")
+        finally:
+            await _get(connector.close())
 
 
-async def test_athena_stream_and_failure_recovery():
-    connector = _connector()
-    if connector is None:
-        pytest.skip("Athena integration environment not configured")
-
+async def test_results_of_several_pages(is_async: bool):
+    connector = _connector(is_async)
     try:
-        # Invalid SQL must surface a typed ConnectorError, not hang.
-        qid = await connector.start_query("SELECT * FROM definitely_missing_table_xyz")
-        exec_resp = await connector.wait_query(qid)
-        state = exec_resp.get("QueryExecution", {}).get("Status", {}).get("State")
-        assert state == "FAILED"
-
-        with pytest.raises(ConnectorError):
-            async for _ in connector.query_stream("SELECT * FROM definitely_missing_table_xyz"):
-                pass
+        # A page has up to 1,000 rows.
+        query = "SELECT n, 'n' AS name FROM UNNEST(sequence(1, 2500)) AS t (n) ORDER BY n"
+        rows = await _get(connector.query_stream(query))
+        assert rows == [{"n": str(i), "name": "n"} for i in range(1, 2501)]
+        # Rows that look like the header are data.
+        rows = await _get(connector.query_stream("SELECT 'n' AS n FROM UNNEST(sequence(1, 2500))"))
+        assert rows == [{"n": "n"}] * 2500
+        assert await _get(connector.query_stream("SELECT 1 AS n WHERE false")) == []
     finally:
-        await connector.close()
+        await _get(connector.close())
+
+
+async def test_a_failed_query(is_async: bool):
+    connector = _connector(is_async)
+    try:
+        with pytest.raises(ConnectorError):
+            await _get(connector.query_stream("SELECT * FROM multids_no_such_table"))
+        with pytest.raises(ConnectorError):
+            await _get(connector.query_stream("this is not SQL"))
+    finally:
+        await _get(connector.close())

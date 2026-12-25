@@ -36,6 +36,8 @@ pytest tests/integration
 
 CI measures coverage of the unit tests (`pytest --cov`) and fails below the minimum set in `pyproject.toml`.
 
+To run the tests against real AWS, Azure and Google Cloud accounts, see [Cloud tests](docs/cloud-tests.md).
+
 The live SQL tests read `MULTIDS_POSTGRES_URL`, `MULTIDS_MYSQL_URL` and `MULTIDS_MSSQL_DSN`. Transfers between databases
 are tested when both variables of a pair are set.
 

@@ -18,6 +18,7 @@ nav:
       - Deployment: deployment.md
       - Reliability & Observability: observability.md
       - Support & Compatibility: support.md
+      - Cloud Tests: cloud-tests.md
       - API Reference: api.md
       - Write Your Own Connector: plugins.md
       - Migration Guide: migration.md

@@ -87,6 +87,7 @@ def _operation(kind, client):
     )
     connector = cls.__new__(cls)
     connector.retry_config, connector.telemetry, connector.workgroup = config, None, None
+    connector.database = connector.output_location = None
     connector._client = client
     if "s3" in kind:
         connector._require_client = lambda: None

@@ -54,6 +54,9 @@ jobs:
       - name: Check the syntax of the Kubernetes example
         run: python -c "import yaml; print(len(list(yaml.safe_load_all(open('examples/deployment/kubernetes.yaml')))))"
 
+      - name: Check the CloudFormation template of the cloud tests
+        run: pip install -q cfn-lint && cfn-lint tools/cloud/aws.yaml
+
       - name: Run local usage example
         run: python examples/basic_usage.py
 

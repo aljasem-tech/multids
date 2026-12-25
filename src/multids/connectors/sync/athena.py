@@ -12,6 +12,7 @@ from ...errors import ConnectorConnectionError, ConnectorDependencyError, Connec
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...telemetry import Telemetry
+from ..athena import result_columns, result_records
 
 _BACKEND = "athena"
 
@@ -35,6 +36,8 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
         telemetry: Telemetry | None = None,
+        database: Optional[str] = None,
+        output_location: Optional[str] = None,
     ):
         if boto3 is None:
             raise ConnectorDependencyError(
@@ -43,6 +46,8 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
 
         self.region_name = region_name
         self.workgroup = workgroup
+        self.database = database
+        self.output_location = output_location
         self.poll_interval = poll_interval
         self.max_wait = max_wait
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
@@ -80,7 +85,13 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
         output_location: Optional[str] = None,
         encryption_configuration: Optional[Dict] = None,
     ) -> str:
-        """Start an Athena query execution and return the execution id."""
+        """Start an Athena query execution and return the execution id.
+
+        ``database`` and ``output_location`` replace those of the connector. A
+        query needs an output location, unless its workgroup has one.
+        """
+        database = database or self.database
+        output_location = output_location or self.output_location
         params: Dict[str, Any] = {"QueryString": sql}
         if database:
             params["QueryExecutionContext"] = {"Database": database}
@@ -154,37 +165,10 @@ class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
         paginator = self._client.get_paginator("get_query_results")
 
         columns: List[str] = []
-
-        for page in paginator.paginate(QueryExecutionId=query_execution_id):
+        for number, page in enumerate(paginator.paginate(QueryExecutionId=query_execution_id)):
             result_set = page.get("ResultSet", {})
-            metadata = result_set.get("ResultSetMetadata", {})
-            col_info = metadata.get("ColumnInfo", [])
-
-            if not columns and col_info:
-                columns = [cinfo.get("Name") for cinfo in col_info]
-
-            rows = result_set.get("Rows", [])
-            if not rows:
-                continue
-
-            # Standard Athena API returns header as the first row of the first page
-            first_row_data = rows[0].get("Data", [])
-            header_detected = (
-                bool(columns)
-                and bool(first_row_data)
-                and all("VarCharValue" in cell for cell in first_row_data)
-                # Safeguard: if first row matches column names
-                and first_row_data[0].get("VarCharValue") == columns[0]
-            )
-
-            start = 1 if header_detected else 0
-            for r in rows[start:]:
-                data = r.get("Data", [])
-                values = [d.get("VarCharValue") for d in data]
-                if columns:
-                    yield dict(zip(columns, values))
-                else:
-                    yield {str(i): v for i, v in enumerate(values)}
+            columns = columns or result_columns(result_set)
+            yield from result_records(result_set, columns, is_first=number == 0)
 
     def query_stream(self, sql: str, database: Optional[str] = None) -> Iterator[Dict[str, Any]]:
         """Convenience: run SQL and stream results."""
