@@ -542,6 +542,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transfer-a-table-and-resume-after-a-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfer a table and resume after a failure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Transfer a table and resume after a failure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-values-are-converted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How values are converted
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#large-writes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Large writes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#failures-cancellation-and-checkpoints" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -844,6 +883,45 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transfer-a-table-and-resume-after-a-failure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transfer a table and resume after a failure
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Transfer a table and resume after a failure">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-values-are-converted" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How values are converted
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#large-writes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Large writes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#failures-cancellation-and-checkpoints" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -953,6 +1031,46 @@ functions. <code>concurrency</code> bounds active async work and still preserves
 
 <span class="n">summary</span> <span class="o">=</span> <span class="k">await</span> <span class="n">copy_records</span><span class="p">(</span><span class="n">json_lines</span><span class="p">(),</span> <span class="n">index_rows</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">)</span>
 </code></pre></div>
+<h2 id="transfer-a-table-and-resume-after-a-failure">Transfer a table and resume after a failure<a class="headerlink" href="#transfer-a-table-and-resume-after-a-failure" title="Permanent link">&para;</a></h2>
+<p><code>transfer</code> reads records from one connector and writes them to another. It converts values to the destination's column
+types, writes in batches, and saves its position after each batch.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+    <span class="n">mysql</span><span class="p">,</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"SELECT * FROM orders ORDER BY id"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">batch_size</span><span class="o">=</span><span class="mi">1_000</span><span class="p">,</span>
+    <span class="n">checkpoint_path</span><span class="o">=</span><span class="s2">"orders.checkpoint.json"</span><span class="p">,</span>
+    <span class="n">resume</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="p">)</span>
+</code></pre></div>
+<p>If the process stops, run the same code again. Three things together make sure that no record is lost or duplicated:</p>
+<ul>
+<li><strong><code>ORDER BY</code> a unique column.</strong> A resumed transfer skips records by position, so the order must not change.</li>
+<li><strong><code>resume=True</code> with a <code>checkpoint_path</code>.</strong> Without <code>resume=True</code>, the transfer starts again and deletes the checkpoint.</li>
+<li><strong><code>write_mode="upsert"</code> with a primary key on the destination.</strong> The process can stop after a batch was committed but
+  before the checkpoint was saved. That batch is written again on resume, and an upsert makes this harmless. For another
+  key, pass <code>destination_kwargs={"conflict_columns": ["order_no"]}</code>.</li>
+</ul>
+<p>A damaged checkpoint file raises <code>ValueError</code> instead of silently starting again.</p>
+<h3 id="how-values-are-converted">How values are converted<a class="headerlink" href="#how-values-are-converted" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Exact decimals stay exact. Values that would lose data, such as <code>3.7</code> for an integer column, are passed on unchanged,
+  so the database decides whether to accept them.</li>
+<li>Dates and times are converted to UTC when only one side stores a UTC offset. A time without an offset is taken as UTC.</li>
+<li>JSON columns accept dictionaries and lists. MySQL, SQL Server and async PostgreSQL return JSON as text; sync
+  PostgreSQL returns Python objects.</li>
+</ul>
+<h2 id="large-writes">Large writes<a class="headerlink" href="#large-writes" title="Permanent link">&para;</a></h2>
+<p><code>write_records</code>, <code>bulk_write</code> and <code>bulk_insert</code> read their input in batches, so a generator with millions of records
+does not have to fit in memory. The SQL connectors write all batches of one call in a <strong>single transaction</strong>: a failure
+leaves none of them in the table. The connector's <code>timeout</code> applies to each batch, not to the whole write.</p>
+<p>A very large transaction can strain the database. To commit after every batch instead, use <code>transfer</code> or <code>copy_records</code>.</p>
+<p><code>upsert</code> loads all of its input into memory; use <code>transfer(..., write_mode="upsert")</code> for large inputs.</p>
 <h2 id="failures-cancellation-and-checkpoints">Failures, cancellation, and checkpoints<a class="headerlink" href="#failures-cancellation-and-checkpoints" title="Permanent link">&para;</a></h2>
 <p>The helpers propagate exceptions and <code>asyncio.CancelledError</code>; they do not silently retry or swallow a failed
 destination write. A failed stream may leave a partial destination object, while records in batches submitted before the

@@ -917,7 +917,7 @@ removal.</p>
 <td>Compatible with Elasticsearch-style APIs.</td>
 </tr>
 <tr>
-<td>Athena</td>
+<td>Athena (experimental)</td>
 <td>Yes</td>
 <td>Yes</td>
 <td><code>s3</code> / <code>sync</code></td>
@@ -950,6 +950,8 @@ removal.</p>
 </tr>
 </tbody>
 </table>
+<p>Athena is <strong>experimental</strong>: its unit tests use a fake client, and it is not tested against AWS in CI. All other
+connectors are tested against a real service on every change.</p>
 <p>Every connector conforms to the capability protocols in <code>multids.contracts</code>: object-storage connectors implement
 <code>read_object</code>, <code>write_object</code>, <code>list_object_page</code>, and <code>delete_object_ref</code>; record connectors implement <code>stream_records</code>
 and/or <code>write_records</code>. All connectors support <code>async with</code> / <code>with</code> as appropriate and expose idempotent <code>close()</code>
@@ -1006,6 +1008,12 @@ services:</p>
 <td><code>opensearchproject/opensearch:2.9.0</code></td>
 <td>3.11–3.13</td>
 <td>Bulk, scroll pagination, large loads, failure recovery</td>
+</tr>
+<tr>
+<td>Transfers</td>
+<td>PostgreSQL, MySQL and SQL Server together</td>
+<td>3.11</td>
+<td>Every value type in each direction, killed and resumed transfers</td>
 </tr>
 <tr>
 <td>Athena</td>
