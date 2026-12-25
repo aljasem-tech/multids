@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-25
+
 ### Added
 
 - **Deleted records:** `sync_deletions()` removes the records from a SQL table or an OpenSearch index that are no longer in the source. It has a preview, and refuses to delete more than a share of the records that you can set.

@@ -33,7 +33,7 @@ __all__ = [
     "BaseModel",
     "ValidationError",
 ]
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 from . import interfaces  # re-exported for convenience
 from .deletions import sync_deletions  # noqa: F401
