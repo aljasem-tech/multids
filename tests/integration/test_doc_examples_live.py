@@ -18,6 +18,8 @@ from typing import Any
 
 import pytest
 
+pytest.importorskip("aiofiles", reason="the documentation examples need the extras of all connectors")
+
 ROOT = Path(__file__).resolve().parents[2]
 FENCE = re.compile(r"```(?:python|py)\s*\n(.*?)```", re.DOTALL | re.IGNORECASE)
 PAGES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*.md"))]
