@@ -1166,8 +1166,8 @@ are required.</p>
 <ul>
 <li><strong>Atomicity</strong>: <code>execute</code>, <code>execute_many</code>, <code>bulk_insert</code>, and <code>write_records</code> each run inside a single transaction
   (<code>engine.begin()</code>); a failure rolls back that transaction's writes.</li>
-<li><strong>No cross-batch atomicity</strong>: a multi-batch <code>bulk_insert</code> commits per batch; a mid-way failure leaves earlier
-  batches committed.</li>
+<li><strong>Batches share the transaction</strong>: <code>chunk_size</code> and <code>batch_size</code> only control how many rows are sent at a time; a
+  mid-way failure leaves none of the call's rows committed.</li>
 </ul>
 <h3 id="35-opensearch-bulk">3.5 OpenSearch bulk<a class="headerlink" href="#35-opensearch-bulk" title="Permanent link">&para;</a></h3>
 <ul>
