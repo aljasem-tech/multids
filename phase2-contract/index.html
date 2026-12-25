@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://aljasem-tech.github.io/multids/phase2-contract/">
       
       
-        <link rel="prev" href="../api/">
+        <link rel="prev" href="../migration/">
       
       
         <link rel="next" href="../phase5-hardening/">
@@ -336,6 +336,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../when-to-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    When to Use multids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -410,6 +438,34 @@
     
   
     Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transfer Recipes
   
 
     
@@ -522,6 +578,62 @@
     
   
     API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write Your Own Connector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migration Guide
   
 
     
@@ -1127,8 +1239,13 @@ input. Everything else must surface as a non-retryable <code>ConnectorError</cod
 </tr>
 <tr>
 <td><code>bulk_index</code> (OpenSearch)</td>
-<td><strong>Yes, if <code>id</code> is set</strong></td>
-<td>Same <code>_id</code> overwrites; without <code>_id</code> it duplicates.</td>
+<td><strong>Within one call</strong></td>
+<td>Each document gets an id before it is sent, so a retried request adds nothing twice. A second call does.</td>
+</tr>
+<tr>
+<td><code>upsert</code></td>
+<td><strong>Yes</strong></td>
+<td>The same key updates the same row or document.</td>
 </tr>
 <tr>
 <td><code>Athena</code> query execution</td>

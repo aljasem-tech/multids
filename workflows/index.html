@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://aljasem-tech.github.io/multids/workflows/">
       
       
-        <link rel="prev" href="../usage/">
+        <link rel="prev" href="../recipes/">
       
       
         <link rel="next" href="../observability/">
@@ -336,6 +336,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../when-to-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    When to Use multids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -412,6 +440,34 @@
     
   
     Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transfer Recipes
   
 
     
@@ -671,6 +727,62 @@
     
   
     API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write Your Own Connector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migration Guide
   
 
     
@@ -955,6 +1067,8 @@
 <h1 id="data-movement-workflows">Data movement workflows<a class="headerlink" href="#data-movement-workflows" title="Permanent link">&para;</a></h1>
 <p><code>multids.workflows</code> provides the small amount of orchestration needed to make connectors useful together. It does not
 create or close connectors; callers retain ownership of their lifecycle and credentials.</p>
+<p>The shorter examples below use <code>local</code>, <code>s3</code>, <code>mysql</code>, <code>postgres</code> and <code>opensearch</code> for connectors that already exist. For
+complete programs, see <a href="../recipes/">Transfer recipes</a>.</p>
 <h2 id="copy-an-object-without-buffering-it">Copy an object without buffering it<a class="headerlink" href="#copy-an-object-without-buffering-it" title="Permanent link">&para;</a></h2>
 <p><code>copy_stream</code> passes the source byte stream straight into the destination writer. <code>source_args</code> and <code>destination_args</code>
 are the positional arguments each connector expects after the stream argument.</p>
@@ -1064,6 +1178,7 @@ types, writes in batches, and saves its position after each batch.</p>
 <li>Dates and times are converted to UTC when only one side stores a UTC offset. A time without an offset is taken as UTC.</li>
 <li>JSON columns accept dictionaries and lists. MySQL, SQL Server and async PostgreSQL return JSON as text; sync
   PostgreSQL returns Python objects.</li>
+<li>OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.</li>
 </ul>
 <h2 id="large-writes">Large writes<a class="headerlink" href="#large-writes" title="Permanent link">&para;</a></h2>
 <p><code>write_records</code>, <code>bulk_write</code> and <code>bulk_insert</code> read their input in batches, so a generator with millions of records
@@ -1083,9 +1198,13 @@ resumes from the last committed part (committed parts are not re-uploaded).</p>
 result after each chunk/batch. Use it to persist a resume offset for your own destination:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.workflows</span><span class="w"> </span><span class="kn">import</span> <span class="n">copy_records</span>
 
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">write_batch</span><span class="p">(</span><span class="n">batch</span><span class="p">):</span>
+    <span class="o">...</span>  <span class="c1"># write the batch to its destination</span>
+
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">save_offset</span><span class="p">(</span><span class="n">result</span><span class="p">):</span>
     <span class="o">...</span>  <span class="c1"># persist result.records_copied somewhere durable</span>
 
+<span class="n">records</span> <span class="o">=</span> <span class="p">({</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">number</span><span class="p">}</span> <span class="k">for</span> <span class="n">number</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">2_000</span><span class="p">))</span>
 <span class="n">summary</span> <span class="o">=</span> <span class="k">await</span> <span class="n">copy_records</span><span class="p">(</span><span class="n">records</span><span class="p">,</span> <span class="n">write_batch</span><span class="p">,</span> <span class="n">batch_size</span><span class="o">=</span><span class="mi">500</span><span class="p">,</span> <span class="n">checkpoint</span><span class="o">=</span><span class="n">save_offset</span><span class="p">)</span>
 </code></pre></div>
 <p>Retries and per-attempt timeouts are handled by the connectors themselves (see <code>multids.reliability</code>): read and

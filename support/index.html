@@ -336,6 +336,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../when-to-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    When to Use multids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -412,6 +440,34 @@
     
   
     Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transfer Recipes
   
 
     
@@ -632,6 +688,62 @@
     
   
     API Reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write Your Own Connector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migration Guide
   
 
     
@@ -946,7 +1058,7 @@ removal.</p>
 <td>Yes</td>
 <td><code>sqlserver</code></td>
 <td><code>Async/SyncRecordReader</code>, <code>Async/SyncRecordWriter</code></td>
-<td>Requires an OS ODBC driver; unavailable on Python 3.12+.</td>
+<td>Requires an OS ODBC driver.</td>
 </tr>
 </tbody>
 </table>
@@ -1000,8 +1112,8 @@ services:</p>
 <tr>
 <td>SQL Server</td>
 <td><code>mssql/server:2022-latest</code> container</td>
-<td>3.11</td>
-<td>ODBC driver installed in CI; pyodbc is &lt;3.12 only</td>
+<td>3.11–3.13</td>
+<td>ODBC driver installed in CI</td>
 </tr>
 <tr>
 <td>OpenSearch</td>
@@ -1016,6 +1128,12 @@ services:</p>
 <td>Every value type in each direction, killed and resumed transfers</td>
 </tr>
 <tr>
+<td>Documentation</td>
+<td>All of the above except Athena</td>
+<td>3.11</td>
+<td>Runs every Python example of the README and docs</td>
+</tr>
+<tr>
 <td>Athena</td>
 <td>AWS (repository secrets)</td>
 <td>3.11</td>
@@ -1027,9 +1145,9 @@ services:</p>
 They skip cleanly when the required environment variables are not set, so they
 never fail a local or PR run.</p>
 <h3 id="benchmarks">Benchmarks<a class="headerlink" href="#benchmarks" title="Permanent link">&para;</a></h3>
-<p>Reproducible benchmarks for S3 transfer, SQL batch inserts and OpenSearch bulk
+<p>Reproducible benchmarks for S3 transfer, inserts and upserts on each database, and OpenSearch bulk
 indexing live in <code>benchmarks/</code>, driven by <code>tools/benchmarks.py</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="c1"># Record results (SQL/SQLite runs offline; S3/OpenSearch run when configured)</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># Record results (SQL/SQLite runs offline; the others run when configured)</span>
 python<span class="w"> </span>tools/benchmarks.py<span class="w"> </span>--output<span class="w"> </span>benchmarks/results.json
 
 <span class="c1"># Compare against the committed baseline and fail on material regressions</span>
@@ -1057,13 +1175,42 @@ python<span class="w"> </span>tools/benchmarks.py<span class="w"> </span>--compa
 </tr>
 <tr>
 <td><code>opensearch_bulk</code></td>
-<td>11,407 docs/s</td>
+<td>8,274 docs/s</td>
 <td>OpenSearch 2.9.0</td>
 </tr>
 </tbody>
 </table>
-<p>The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the S3 and OpenSearch entries are recorded by
-the <code>Benchmarks</code> workflow when those services are available. A throughput regression beyond <code>--tolerance</code> (default
+<p>Rows per second with the async connectors, for 20,000 small rows:</p>
+<table>
+<thead>
+<tr>
+<th>Database</th>
+<th><code>bulk_insert</code></th>
+<th><code>upsert</code> of existing rows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PostgreSQL</td>
+<td>214,856</td>
+<td>7,337</td>
+</tr>
+<tr>
+<td>MySQL</td>
+<td>72,006</td>
+<td>102,970</td>
+</tr>
+<tr>
+<td>SQL Server</td>
+<td>75,114</td>
+<td>2,517</td>
+</tr>
+</tbody>
+</table>
+<p>The databases run in containers on the same machine as the test, so there is almost no network delay. Expect lower
+numbers over a network, above all for upserts on PostgreSQL and SQL Server, which send one statement per row.</p>
+<p>The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the other entries are recorded by the
+<code>Benchmarks</code> workflow. A throughput regression beyond <code>--tolerance</code> (default
 25%) fails the benchmark job.</p>
 
 

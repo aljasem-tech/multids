@@ -18,7 +18,7 @@
         <link rel="prev" href="../support/">
       
       
-        <link rel="next" href="../phase2-contract/">
+        <link rel="next" href="../plugins/">
       
       
         
@@ -336,6 +336,34 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../when-to-use/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    When to Use multids
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -412,6 +440,34 @@
     
   
     Usage
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transfer Recipes
   
 
     
@@ -665,10 +721,43 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#postgresqlconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PostgreSQLConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#mssqlconnector-async" class="md-nav__link">
     <span class="md-ellipsis">
       
         MSSQLConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#query-parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Query parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upsert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upsert
       
     </span>
   </a>
@@ -728,6 +817,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../plugins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Write Your Own Connector
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migration Guide
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -971,10 +1116,43 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#postgresqlconnector-async" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PostgreSQLConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#mssqlconnector-async" class="md-nav__link">
     <span class="md-ellipsis">
       
         MSSQLConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#query-parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Query parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#upsert" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upsert
       
     </span>
   </a>
@@ -1304,11 +1482,11 @@ specific subclass for targeted handling.</p>
 </thead>
 <tbody>
 <tr>
-<td><code>execute(statement)</code></td>
+<td><code>execute(statement, **params)</code></td>
 <td>Run a statement; returns <code>WriteResult</code></td>
 </tr>
 <tr>
-<td><code>fetch_rows(query)</code></td>
+<td><code>fetch_rows(query, **params)</code></td>
 <td>Fetch rows as dicts</td>
 </tr>
 <tr>
@@ -1321,6 +1499,10 @@ specific subclass for targeted handling.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="postgresqlconnector-async">PostgreSQLConnector (async)<a class="headerlink" href="#postgresqlconnector-async" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code>PostgreSQLConnector(dsn, ...)
+</code></pre></div>
+<p>It has the methods of <code>MySQLConnector</code>. <code>bulk_insert</code> and <code>write_records</code> use COPY.</p>
 <h3 id="mssqlconnector-async">MSSQLConnector (async)<a class="headerlink" href="#mssqlconnector-async" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code>MSSQLConnector(dsn_or_url, *, max_retries=3, ..., telemetry=None)
 </code></pre></div>
@@ -1337,12 +1519,20 @@ specific subclass for targeted handling.</p>
 <td>Create the ODBC connection pool</td>
 </tr>
 <tr>
-<td><code>fetch_rows(query)</code></td>
-<td>Fetch rows as dicts</td>
+<td><code>fetch_rows(query, **params)</code></td>
+<td>Fetch rows as dicts; use <code>await</code> or <code>async for</code></td>
 </tr>
 <tr>
-<td><code>execute(statement)</code></td>
-<td>Run a statement</td>
+<td><code>execute(statement, **params)</code></td>
+<td>Run a statement; returns <code>WriteResult</code></td>
+</tr>
+<tr>
+<td><code>bulk_insert(table, rows, chunk_size=1000)</code></td>
+<td>Bulk insert; returns <code>BulkWriteResult</code></td>
+</tr>
+<tr>
+<td><code>stream_records(query)</code> / <code>write_records(table, records)</code></td>
+<td>Record-reader/writer contract</td>
 </tr>
 <tr>
 <td><code>close()</code></td>
@@ -1350,6 +1540,41 @@ specific subclass for targeted handling.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="query-parameters">Query parameters<a class="headerlink" href="#query-parameters" title="Permanent link">&para;</a></h3>
+<p>Every SQL connector accepts <code>:name</code> placeholders, filled from keyword arguments of the same name:</p>
+<div class="highlight"><pre><span></span><code><span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">postgres</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT * FROM orders WHERE id &gt; :min_id"</span><span class="p">,</span> <span class="n">min_id</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
+</code></pre></div>
+<p>Always pass values this way instead of formatting them into the query. The placeholders of each driver still work:</p>
+<table>
+<thead>
+<tr>
+<th>Connector</th>
+<th>Driver style</th>
+<th>Values</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PostgreSQL (async)</td>
+<td><code>$1</code></td>
+<td>Keyword arguments, in the order of the query</td>
+</tr>
+<tr>
+<td>PostgreSQL (sync)</td>
+<td><code>%s</code>, <code>%(name)s</code></td>
+<td>A sequence or mapping as second argument</td>
+</tr>
+<tr>
+<td>SQL Server</td>
+<td><code>?</code></td>
+<td>A sequence as second argument</td>
+</tr>
+</tbody>
+</table>
+<h3 id="upsert">Upsert<a class="headerlink" href="#upsert" title="Permanent link">&para;</a></h3>
+<p><code>upsert(target, records, conflict_columns=[...])</code> inserts new records and updates existing ones. Without
+<code>conflict_columns</code>, the primary key of the table is used; OpenSearch uses <code>_id</code> or <code>id</code>.</p>
 <h3 id="athenaconnector-async-read-only">AthenaConnector (async, read-only)<a class="headerlink" href="#athenaconnector-async-read-only" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code>AthenaConnector(region_name=None, workgroup=None, poll_interval=1.0, max_wait=300.0, ...)
 </code></pre></div>
@@ -1386,6 +1611,14 @@ specific subclass for targeted handling.</p>
 <td><code>S3Connector</code></td>
 </tr>
 <tr>
+<td><code>SyncOpenSearchConnector</code></td>
+<td><code>OpenSearchConnector</code></td>
+</tr>
+<tr>
+<td><code>SyncPostgreSQLConnector</code></td>
+<td><code>PostgreSQLConnector</code></td>
+</tr>
+<tr>
 <td><code>SyncMySQLConnector</code></td>
 <td><code>MySQLConnector</code></td>
 </tr>
@@ -1399,7 +1632,6 @@ specific subclass for targeted handling.</p>
 </tr>
 </tbody>
 </table>
-<p>OpenSearch has no sync variant.</p>
 <h2 id="workflows">Workflows<a class="headerlink" href="#workflows" title="Permanent link">&para;</a></h2>
 <p><code>multids.workflows</code> provides connector-agnostic orchestration:</p>
 <table>
@@ -1430,11 +1662,20 @@ specific subclass for targeted handling.</p>
 <td><code>batch_records(records, size=N)</code></td>
 <td>Group records into batches</td>
 </tr>
+<tr>
+<td><code>transfer(source, destination, ...)</code></td>
+<td>Copy records with type conversion, checkpoints and resume</td>
+</tr>
+<tr>
+<td><code>stream_transfer(source, destination, ...)</code></td>
+<td>Like <code>transfer</code>, but yields the progress after each batch</td>
+</tr>
 </tbody>
 </table>
 <h2 id="telemetry">Telemetry<a class="headerlink" href="#telemetry" title="Permanent link">&para;</a></h2>
 <p><code>multids.telemetry.Telemetry</code> provides structured events. Inject it into any connector via <code>telemetry=</code>:</p>
-<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.telemetry</span><span class="w"> </span><span class="kn">import</span> <span class="n">Telemetry</span><span class="p">,</span> <span class="n">TelemetryEvent</span>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">S3Connector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.telemetry</span><span class="w"> </span><span class="kn">import</span> <span class="n">Telemetry</span><span class="p">,</span> <span class="n">TelemetryEvent</span>
 
 <span class="k">def</span><span class="w"> </span><span class="nf">tracer</span><span class="p">(</span><span class="n">event</span><span class="p">:</span> <span class="n">TelemetryEvent</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
     <span class="o">...</span>  <span class="c1"># forward to your tracing backend</span>
