@@ -21,7 +21,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - SQLAlchemy-based connectors ignored `max_overflow` and `pool_timeout`, and `pool_stats.active` showed the size of the pool instead of the connections in use.
-- `fetch_rows()` of the MySQL connectors opens another connection when the server closed the first one. Before, the async connector tried again on the closed connection, and the sync connector did not try again.
+- `fetch_rows()` of the MySQL connectors and `fetch_iter()` of the SQL Server connectors open another connection when the server closed the first one. Before, async MySQL tried again on the closed connection, and the others did not try again.
 - Errors while reading rows from the async MySQL connector are raised as `ConnectorError` types.
 
 ## [1.6.0] - 2026-12-25

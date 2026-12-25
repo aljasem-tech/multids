@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import AsyncExitStack
 from typing import (
     Any,
     AsyncIterable,
@@ -289,13 +290,34 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         """Stream rows as dictionaries."""
         bound = _bind(sql, params, named)
         await self._ensure_pool()
-        try:
-            async with self._pool.acquire() as conn:
-                async with conn.cursor() as cur:
+
+        async def start() -> tuple[AsyncExitStack, Any]:
+            try:
+                async with AsyncExitStack() as stack:
+                    conn = await stack.enter_async_context(self._pool.acquire())
+                    cur = await stack.enter_async_context(conn.cursor())
                     await cur.execute(*bound)
-                    cols = [c[0] for c in cur.description]
-                    async for r in cur:
-                        yield {k: v for k, v in zip(cols, r)}
+                    return stack.pop_all(), cur
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_pyodbc_error(exc, operation="mssql.fetch_iter") from exc
+
+        stack, cur = await run_operation(
+            start,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="mssql.fetch_iter",
+            telemetry=self.telemetry,
+            retry_if=_is_connection_error,
+        )
+        try:
+            async with stack:
+                cols = [c[0] for c in cur.description]
+                async for r in cur:
+                    yield {k: v for k, v in zip(cols, r)}
         except ConnectorDependencyError:
             raise
         except asyncio.CancelledError:

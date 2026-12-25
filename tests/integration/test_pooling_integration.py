@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from typing import Any
 
 import pytest
@@ -59,8 +61,14 @@ async def test_a_connection_closed_by_the_server_is_replaced(backend):
         session = (await rows(victim, f"SELECT {ID[name]} AS id"))[0]["id"]
         if name == "postgres":
             await rows(killer, f"SELECT pg_terminate_backend({session}) AS done")
-        else:
+        elif name == "mysql":
             await execute(killer, f"KILL {session}")
+        else:
+            import pyodbc
+
+            # KILL does not work inside a transaction.
+            with closing(pyodbc.connect(os.environ["MULTIDS_MSSQL_DSN"], autocommit=True)) as connection:
+                connection.execute(f"KILL {session}")
         await asyncio.sleep(0.3)
         assert (await rows(victim, "SELECT 1 AS one"))[0]["one"] == 1
         assert await resolve(victim.ping())

@@ -1,3 +1,4 @@
+from contextlib import ExitStack, contextmanager
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 from ...contracts import (
@@ -121,6 +122,19 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         except Exception as exc:
             raise map_pyodbc_error(exc, operation="mssql.connect") from exc
 
+    @contextmanager
+    def _cursor(self) -> Iterator[tuple[Any, Any]]:
+        """Lend a connection and its cursor. The cursor is closed before another thread can get the connection."""
+        with self._pool.connection() as conn:
+            cursor = conn.cursor()
+            try:
+                yield conn, cursor
+            finally:
+                try:
+                    cursor.close()
+                except Exception:  # The connection is lost, and the pool notices that.
+                    pass
+
     def connect(self) -> None:
         """Make sure that a connection can be opened. This is optional: every operation connects by itself."""
         run_operation_sync(
@@ -138,8 +152,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
     def ping(self) -> bool:
         try:
-            with self._pool.connection() as conn:
-                cursor = conn.cursor()
+            with self._cursor() as (conn, cursor):
                 cursor.execute("SELECT 1")
                 cursor.fetchone()
                 conn.commit()
@@ -153,8 +166,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
         def run() -> WriteResult:
             try:
-                with self._pool.connection() as conn:
-                    cursor = conn.cursor()
+                with self._cursor() as (conn, cursor):
                     cursor.execute(*bound)
                     rowcount = cursor.rowcount
                     conn.commit()
@@ -189,12 +201,28 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
     ) -> Iterator[Dict[str, Any]]:
         """Stream rows as dictionaries."""
         bound = _bind(sql, params, named)
-        self.connect()
-        try:
-            with self._pool.connection() as conn:
-                cursor = conn.cursor()
-                cursor.execute(*bound)
 
+        def start() -> tuple[ExitStack, Any, Any]:
+            try:
+                with ExitStack() as stack:
+                    conn, cursor = stack.enter_context(self._cursor())
+                    cursor.execute(*bound)
+                    return stack.pop_all(), conn, cursor
+            except ConnectorDependencyError:
+                raise
+            except Exception as exc:
+                raise map_pyodbc_error(exc, operation="mssql.fetch_iter") from exc
+
+        stack, conn, cursor = run_operation_sync(
+            start,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="mssql.fetch_iter",
+            telemetry=self.telemetry,
+            retry_if=_is_connection_error,
+        )
+        try:
+            with stack:
                 cols = [c[0] for c in cursor.description]
                 for row in cursor:
                     yield {k: v for k, v in zip(cols, row)}
@@ -254,8 +282,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         def run() -> int:
             written = 0
             try:
-                with self._pool.connection() as conn:
-                    cursor = conn.cursor()
+                with self._cursor() as (conn, cursor):
 
                     # pyodbc's executemany is reasonably fast if fast_executemany is enabled
                     # which depends on the driver, but typically used.
@@ -363,8 +390,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         def run() -> None:  # noqa: C901
             nonlocal written
             try:
-                with self._pool.connection() as conn:
-                    cursor = conn.cursor()
+                with self._cursor() as (conn, cursor):
                     try:
                         cursor.fast_executemany = True
                     except Exception:
