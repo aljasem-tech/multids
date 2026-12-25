@@ -1021,6 +1021,21 @@
 <td>Check code that catches <code>ConnectorOperationError</code> for them.</td>
 </tr>
 <tr>
+<td>S3 and local <code>bulk_write()</code></td>
+<td>A record without a <code>key</code> or <code>id</code> raises <code>ValueError</code>. Before, it was named by its position in the call, so later calls replaced the objects of earlier ones.</td>
+<td>Add a <code>key</code> or <code>id</code> to each record, for example with <code>transform</code>.</td>
+</tr>
+<tr>
+<td>Local <code>bulk_write()</code>, <code>upsert()</code> and <code>delete()</code></td>
+<td>They use the directory <code>target</code>. Before, files were written to the base directory.</td>
+<td>Look for the files in <code>target</code>, or pass <code>""</code> to keep them in the base directory.</td>
+</tr>
+<tr>
+<td><code>bulk_write()</code> records with <code>data</code></td>
+<td>Only records with nothing but <code>key</code>, <code>id</code> and <code>data</code> store <code>data</code> itself. Others are stored completely, as JSON; before, the other fields were lost.</td>
+<td>Remove the other fields if you want only <code>data</code>.</td>
+</tr>
+<tr>
 <td>Sync S3 <code>write_stream()</code></td>
 <td>It is no longer repeated after an error, because the stream is already used up.</td>
 <td>Catch the error and call it again with a new stream.</td>
