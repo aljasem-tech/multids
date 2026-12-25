@@ -5,7 +5,7 @@ from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import map_sql_type, split_table_name
+from ...schema import group_by_columns, map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 try:
@@ -276,26 +276,14 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         if not records_list:
             return BulkWriteResult(items_written=0)
 
-        cols = list(records_list[0].keys())
         if not conflict_columns:
             schema = self.discover_schema(target)
-            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+            conflict_columns = list(schema.primary_key)
 
-        non_key_cols = [c for c in cols if c not in conflict_columns]
-        pk_eq = " AND ".join(f"{c} = ?" for c in conflict_columns)
-        if conflict_resolution == "skip":
-            # Only fill columns that are NULL in the existing row.
-            set_clause = ", ".join(f"{c} = ISNULL({c}, ?)" for c in non_key_cols)
-        else:
-            set_clause = ", ".join(f"{c} = ?" for c in non_key_cols)
-        # With only key columns there is nothing to update on conflict.
-        insert_only = upsert_mode == "ignore" or not non_key_cols
-        insert_cols = ", ".join(cols)
-        insert_placeholders = ", ".join("?" for _ in cols)
-
+        groups = group_by_columns(records_list)
         written = 0
 
-        def run() -> None:
+        def run() -> None:  # noqa: C901
             nonlocal written
             if self._conn is None:
                 self.connect()
@@ -305,34 +293,48 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                     cursor.fast_executemany = True
                 except Exception:
                     pass
-                for record in records_list:
-                    values = [record[c] for c in cols]
-                    if insert_only:
-                        cursor.execute(
-                            f"SELECT 1 FROM {target} WHERE {pk_eq}",
-                            [record[c] for c in conflict_columns],
-                        )
-                        if cursor.fetchone():
-                            continue
-                        cursor.execute(
-                            f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
-                            values,
-                        )
-                        written += cursor.rowcount or 0
+                for cols, rows in groups:
+                    key_cols = conflict_columns or cols
+                    non_key_cols = [c for c in cols if c not in key_cols]
+                    pk_eq = " AND ".join(f"{c} = ?" for c in key_cols)
+                    if conflict_resolution == "skip":
+                        # Only fill columns that are NULL in the existing row.
+                        set_clause = ", ".join(f"{c} = ISNULL({c}, ?)" for c in non_key_cols)
                     else:
-                        update_values = [record[c] for c in non_key_cols] + [record[c] for c in conflict_columns]
-                        cursor.execute(
-                            f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
-                            update_values,
-                        )
-                        if cursor.rowcount and cursor.rowcount > 0:
-                            written += cursor.rowcount
-                        else:
+                        set_clause = ", ".join(f"{c} = ?" for c in non_key_cols)
+                    # With only key columns there is nothing to update on conflict.
+                    insert_only = upsert_mode == "ignore" or not non_key_cols
+                    insert_cols = ", ".join(cols)
+                    insert_placeholders = ", ".join("?" for _ in cols)
+
+                    for record in rows:
+                        values = [record[c] for c in cols]
+                        if insert_only:
+                            cursor.execute(
+                                f"SELECT 1 FROM {target} WHERE {pk_eq}",
+                                [record[c] for c in key_cols],
+                            )
+                            if cursor.fetchone():
+                                continue
                             cursor.execute(
                                 f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
                                 values,
                             )
                             written += cursor.rowcount or 0
+                        else:
+                            update_values = [record[c] for c in non_key_cols] + [record[c] for c in key_cols]
+                            cursor.execute(
+                                f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
+                                update_values,
+                            )
+                            if cursor.rowcount and cursor.rowcount > 0:
+                                written += cursor.rowcount
+                            else:
+                                cursor.execute(
+                                    f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
+                                    values,
+                                )
+                                written += cursor.rowcount or 0
                 self._conn.commit()
             except ConnectorDependencyError:
                 raise

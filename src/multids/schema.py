@@ -198,6 +198,21 @@ _OPENSEARCH_REVERSE_TYPE_MAP: dict[str, str] = {
 }
 
 
+def group_by_columns(records: Iterable[Mapping[str, Any]]) -> list[tuple[list[str], list[Mapping[str, Any]]]]:
+    """Group consecutive records that have the same fields, keeping their order.
+
+    Returns ``(columns, records)`` pairs, so each record can be written with
+    exactly the columns it contains.
+    """
+    groups: list[tuple[list[str], list[Mapping[str, Any]]]] = []
+    for record in records:
+        if groups and record.keys() == set(groups[-1][0]):
+            groups[-1][1].append(record)
+        else:
+            groups.append((list(record), [record]))
+    return groups
+
+
 def split_table_name(target: str, default_schema: str | None = None) -> tuple[str | None, str]:
     """Split ``schema.table`` into its parts, using ``default_schema`` when unqualified."""
     schema, _, table = target.rpartition(".")

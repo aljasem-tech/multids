@@ -167,6 +167,42 @@ async def test_upsert_keeps_columns_that_are_not_supplied(backend):
 
 
 @all_backends
+async def test_upsert_writes_only_the_fields_each_record_contains(backend):
+    table = Table(_connect(backend))
+    try:
+        await table.create(ITEM_COLUMNS)
+        await table.upsert([{"id": 1, "name": "one", "qty": 1}, {"id": 2, "name": "two", "qty": 2}])
+
+        written = await table.upsert(
+            [
+                {"id": 1, "name": "new"},
+                {"id": 2, "qty": 20},
+                {"qty": 30, "id": 3, "name": "three"},
+                {"id": 1, "qty": 10},
+            ]
+        )
+
+        assert await table.rows() == [(1, "new", 10), (2, "two", 20), (3, "three", 30)]
+        assert written == 4
+    finally:
+        await table.drop()
+
+
+@all_backends
+async def test_upsert_with_mixed_fields_writes_nothing_when_one_fails(backend):
+    table = Table(_connect(backend))
+    try:
+        await table.create("id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, qty INT NULL")
+
+        with pytest.raises(ConnectorError):
+            await table.upsert([{"id": 1, "name": "valid"}, {"id": 2, "name": None, "qty": 2}])
+
+        assert await table.rows() == []
+    finally:
+        await table.drop()
+
+
+@all_backends
 async def test_upsert_ignore_leaves_existing_rows_alone(backend):
     table = Table(_connect(backend))
     try:

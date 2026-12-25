@@ -22,7 +22,7 @@ from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import map_sql_type, split_table_name
+from ...schema import group_by_columns, map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 _BACKEND = "sql"
@@ -359,75 +359,78 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         if not records_list:
             return BulkWriteResult(items_written=0)
 
-        cols = list(records_list[0].keys())
         is_mysql = "mysql" in self._url
         if not conflict_columns and is_mysql:
             schema = self.discover_schema(target)
             conflict_columns = list(schema.primary_key)
 
-        quoted_cols = [self._quote_identifier(c) for c in cols]
-        non_key_cols = [c for c in cols if c not in (conflict_columns or ())]
+        def _build_sql(cols: list[str]) -> str:  # noqa: C901
+            quoted_cols = [self._quote_identifier(c) for c in cols]
+            non_key_cols = [c for c in cols if c not in (conflict_columns or ())]
 
-        if is_mysql:
-            if upsert_mode == "ignore":
-                # Duplicates are skipped below. INSERT IGNORE would hide other errors too.
-                sql = f"INSERT INTO {target} ({', '.join(quoted_cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
-            else:
-                if conflict_resolution == "skip":
-                    set_clauses = ", ".join(
-                        f"{self._quote_identifier(c)} = IFNULL("
-                        f"{self._quote_identifier(c)}, VALUES({self._quote_identifier(c)}))"
-                        for c in non_key_cols
+            if is_mysql:
+                if upsert_mode == "ignore":
+                    # Duplicates are skipped below. INSERT IGNORE would hide other errors too.
+                    sql = (
+                        f"INSERT INTO {target} ({', '.join(quoted_cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
                     )
                 else:
-                    set_clauses = ", ".join(
-                        f"{self._quote_identifier(c)} = VALUES({self._quote_identifier(c)})" for c in non_key_cols
+                    if conflict_resolution == "skip":
+                        set_clauses = ", ".join(
+                            f"{self._quote_identifier(c)} = IFNULL("
+                            f"{self._quote_identifier(c)}, VALUES({self._quote_identifier(c)}))"
+                            for c in non_key_cols
+                        )
+                    else:
+                        set_clauses = ", ".join(
+                            f"{self._quote_identifier(c)} = VALUES({self._quote_identifier(c)})" for c in non_key_cols
+                        )
+                    if not non_key_cols:
+                        # Only key columns: keep the existing row unchanged.
+                        set_clauses = f"{quoted_cols[0]} = {quoted_cols[0]}"
+                    sql = (
+                        f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
+                        f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                        f"ON DUPLICATE KEY UPDATE {set_clauses}"
                     )
-                if not non_key_cols:
-                    # Only key columns: keep the existing row unchanged.
-                    set_clauses = f"{quoted_cols[0]} = {quoted_cols[0]}"
-                sql = (
-                    f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
-                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
-                    f"ON DUPLICATE KEY UPDATE {set_clauses}"
-                )
-        else:
-            # SQLite
-            if upsert_mode == "ignore":
-                sql = (
-                    f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) "
-                    f"VALUES ({', '.join(f':{c}' for c in cols)})"
-                )
-            elif upsert_mode == "replace" and conflict_resolution == "latest_wins":
-                # Replaces the whole row, so omitted columns are reset.
-                sql = (
-                    f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) "
-                    f"VALUES ({', '.join(f':{c}' for c in cols)})"
-                )
             else:
-                if conflict_resolution == "skip":
-                    updates = [
-                        f"{c} = COALESCE(existing.{c}, excluded.{c})"
-                        for c in map(self._quote_identifier, non_key_cols)
-                    ]
+                # SQLite
+                if upsert_mode == "ignore":
+                    sql = (
+                        f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) "
+                        f"VALUES ({', '.join(f':{c}' for c in cols)})"
+                    )
+                elif upsert_mode == "replace" and conflict_resolution == "latest_wins":
+                    # Replaces the whole row, so omitted columns are reset.
+                    sql = (
+                        f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) "
+                        f"VALUES ({', '.join(f':{c}' for c in cols)})"
+                    )
                 else:
-                    updates = [f"{c} = excluded.{c}" for c in map(self._quote_identifier, non_key_cols)]
-                # Without a conflict target, SQLite applies the update to any unique key.
-                key = f"({', '.join(map(self._quote_identifier, conflict_columns))}) " if conflict_columns else ""
-                action = f"DO UPDATE SET {', '.join(updates)}" if updates else "DO NOTHING"
-                sql = (
-                    f"INSERT INTO {target} AS existing ({', '.join(quoted_cols)}) "
-                    f"VALUES ({', '.join(f':{c}' for c in cols)}) "
-                    f"ON CONFLICT {key}{action}"
-                )
+                    if conflict_resolution == "skip":
+                        updates = [
+                            f"{c} = COALESCE(existing.{c}, excluded.{c})"
+                            for c in map(self._quote_identifier, non_key_cols)
+                        ]
+                    else:
+                        updates = [f"{c} = excluded.{c}" for c in map(self._quote_identifier, non_key_cols)]
+                    # Without a conflict target, SQLite applies the update to any unique key.
+                    key = f"({', '.join(map(self._quote_identifier, conflict_columns))}) " if conflict_columns else ""
+                    action = f"DO UPDATE SET {', '.join(updates)}" if updates else "DO NOTHING"
+                    sql = (
+                        f"INSERT INTO {target} AS existing ({', '.join(quoted_cols)}) "
+                        f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                        f"ON CONFLICT {key}{action}"
+                    )
+            return sql
 
-        param_dicts = [dict(zip(cols, tuple(r.get(col) for col in cols))) for r in records_list]
+        statements = [(_build_sql(cols), dict(row)) for cols, rows in group_by_columns(records_list) for row in rows]
 
         def run() -> BulkWriteResult:
             written = 0
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    for params in param_dicts:
+                    for sql, params in statements:
                         try:
                             result = conn.execute(text(sql), params)
                         except Exception as exc:

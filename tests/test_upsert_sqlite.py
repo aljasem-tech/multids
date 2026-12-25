@@ -77,6 +77,21 @@ async def test_upsert_skip_only_fills_missing_values(database, key, mode):
 
 
 @pytest.mark.asyncio
+async def test_upsert_writes_only_the_fields_each_record_contains(database, key):
+    await database.execute(f"CREATE TABLE items ({COLUMNS})")
+    await database.upsert([{"id": 1, "name": "one", "qty": 1}, {"id": 2, "name": "two", "qty": 2}], **key)
+
+    written = await database.upsert(
+        [{"id": 1, "name": "new"}, {"id": 2, "qty": 20}, {"qty": 30, "id": 3, "name": "three"}, {"id": 1, "qty": 10}],
+        **key,
+    )
+
+    assert await database.rows() == [(1, "new", 10), (2, "two", 20), (3, "three", 30)]
+    assert written == 4
+    await _resolve(database.connector.close())
+
+
+@pytest.mark.asyncio
 async def test_replace_mode_replaces_the_whole_row(database, key):
     await database.execute(f"CREATE TABLE items ({COLUMNS})")
     await database.upsert([{"id": 1, "name": "old", "qty": 1}], **key)

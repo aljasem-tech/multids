@@ -8,7 +8,7 @@ from ..error_mapping import map_postgres_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
-from ..schema import map_sql_type, split_table_name
+from ..schema import group_by_columns, map_sql_type, split_table_name
 from ..telemetry import Telemetry
 
 try:
@@ -326,16 +326,14 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         if not records_list:
             return BulkWriteResult(items_written=0)
 
-        cols = list(records_list[0].keys())
         if not conflict_columns:
             schema = await self.discover_schema(target)
-            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+            conflict_columns = list(schema.primary_key)
 
-        quoted_cols = [self._quote_identifier(c) for c in cols]
-        quoted_conflict = [self._quote_identifier(c) for c in conflict_columns]
-        non_key_cols = [c for c in cols if c not in conflict_columns]
-
-        def _build_insert() -> str:
+        def _build_insert(cols: list[str]) -> str:
+            quoted_cols = [self._quote_identifier(c) for c in cols]
+            quoted_conflict = [self._quote_identifier(c) for c in conflict_columns or cols]
+            non_key_cols = [c for c in cols if c not in (conflict_columns or cols)]
             placeholders = ", ".join(f"${i + 1}" for i in range(len(cols)))
             cols_sql = ", ".join(quoted_cols)
             # With only key columns there is nothing to update on conflict.
@@ -359,17 +357,18 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
                 f"ON CONFLICT ({', '.join(quoted_conflict)}) DO UPDATE SET {set_clauses}"
             )
 
-        tuples = [tuple(r.get(col) for col in cols) for r in records_list]
+        groups = group_by_columns(records_list)
 
         async def run() -> BulkWriteResult:
             written = 0
             try:
                 pool = await self._get_pool()
                 async with pool.acquire() as conn, conn.transaction():
-                    stmt = await conn.prepare(_build_insert())
-                    for tup in tuples:
-                        await stmt.fetch(*tup)
-                        written += _affected_rows(stmt.get_statusmsg())
+                    for cols, rows in groups:
+                        stmt = await conn.prepare(_build_insert(cols))
+                        for row in rows:
+                            await stmt.fetch(*(row[col] for col in cols))
+                            written += _affected_rows(stmt.get_statusmsg())
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:

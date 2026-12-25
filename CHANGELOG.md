@@ -15,7 +15,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Streaming transfers:** `stream_transfer()` yields a `TransferProgress` snapshot after each batch. Both transfer functions can store a cursor value in the checkpoint (`cursor_field`).
 - **Type conversion and validation:** `TypeConverter`, `convert_type()`, and `validate_records()` in `multids.schema`, plus `auto_convert`, `field_types`, and `validation_mode` (`strict`/`permissive`) for transfers.
 - **Typed models:** `multids.models` converts records to and from Pydantic models and dataclasses, with `TypedRecordReader` and `TypedRecordWriter` wrappers. `transfer()` and `stream_transfer()` accept `source_model` and `destination_model`, and report invalid records through `records_skipped` and `validation_errors`.
-- **Upsert strategies:** `upsert()` accepts `upsert_mode` and `conflict_resolution` (see `UpsertMode` and `ConflictResolution` in `multids.contracts`), including native upserts for PostgreSQL, MySQL, SQL Server, and SQLite.
+- **Upsert strategies:** `upsert()` accepts `upsert_mode` and `conflict_resolution` (see `UpsertMode` and `ConflictResolution` in `multids.contracts`), including native upserts for PostgreSQL, MySQL, SQL Server, and SQLite. Records with different fields can be mixed; each one only writes the fields it contains.
 - **Configuration files:** `multids.config` loads and saves YAML/JSON connector configuration with environment variable substitution.
 - **Health endpoints:** `multids.health` aggregates connector health and builds `/healthz` and `/ready` responses.
 - **S3:** `list_buckets()` and `generate_presigned_url()`, async and sync.

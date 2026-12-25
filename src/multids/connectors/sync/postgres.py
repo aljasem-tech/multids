@@ -8,7 +8,7 @@ from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
-from ...schema import map_sql_type, split_table_name
+from ...schema import group_by_columns, map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 try:
@@ -303,16 +303,14 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         if not records_list:
             return BulkWriteResult(items_written=0)
 
-        cols = list(records_list[0].keys())
         if not conflict_columns:
             schema = self.discover_schema(target)
-            conflict_columns = list(schema.primary_key) if schema.primary_key else cols
+            conflict_columns = list(schema.primary_key)
 
-        non_key_cols = [c for c in cols if c not in conflict_columns]
-        quoted_cols = [self._quote_identifier(c) for c in cols]
-        quoted_conflict = [self._quote_identifier(c) for c in conflict_columns]
-
-        def _build_insert() -> str:
+        def _build_insert(cols: list[str]) -> str:
+            non_key_cols = [c for c in cols if c not in (conflict_columns or cols)]
+            quoted_cols = [self._quote_identifier(c) for c in cols]
+            quoted_conflict = [self._quote_identifier(c) for c in conflict_columns or cols]
             placeholders = ", ".join(["%s"] * len(cols))
             cols_sql = ", ".join(quoted_cols)
             # With only key columns there is nothing to update on conflict.
@@ -337,15 +335,16 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 f"ON CONFLICT ({', '.join(quoted_conflict)}) DO UPDATE SET {set_clauses}"
             )
 
-        tuples = [tuple(r.get(col) for col in cols) for r in records_list]
+        groups = group_by_columns(records_list)
 
         def run() -> BulkWriteResult:
             written = 0
             try:
                 conn = self._get_conn()
                 with conn.cursor() as cur:
-                    cur.executemany(_build_insert(), tuples)
-                    written = cur.rowcount or 0
+                    for cols, rows in groups:
+                        cur.executemany(_build_insert(cols), [tuple(row[col] for col in cols) for row in rows])
+                        written += cur.rowcount or 0
                 conn.commit()
             except ConnectorDependencyError:
                 raise

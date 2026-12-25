@@ -13,6 +13,7 @@ from multids.connectors.sync.postgres import SyncPostgreSQLConnector
 from multids.connectors.sync.sql import SyncSQLConnectorBase
 from multids.contracts import BulkWriteResult, ConflictResolution, UpsertMode
 from multids.errors import ConnectorError
+from multids.schema import group_by_columns
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -452,3 +453,17 @@ def test_sync_mssql_upsert_rolls_back_on_error(mssql):
         connector.upsert("users", [{"id": 1, "name": "a"}], conflict_columns=["id"])
     assert conn.rolled_back
     assert not conn.committed
+
+
+def test_sync_mssql_upsert_writes_only_the_fields_each_record_contains(mssql):
+    connector, conn = mssql(existing=1)
+    connector.upsert("users", [{"id": 1, "name": "a"}, {"id": 2, "qty": 5}], conflict_columns=["id"])
+    assert conn.cursor().executed == [
+        ("UPDATE users SET name = ? WHERE id = ?", ["a", 1]),
+        ("UPDATE users SET qty = ? WHERE id = ?", [5, 2]),
+    ]
+
+
+def test_group_by_columns_keeps_order_and_ignores_field_order():
+    records = [{"a": 1, "b": 2}, {"b": 3, "a": 4}, {"a": 5}, {"a": 6, "b": 7}]
+    assert group_by_columns(records) == [(["a", "b"], records[:2]), (["a"], records[2:3]), (["a", "b"], records[3:])]
