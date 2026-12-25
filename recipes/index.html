@@ -575,6 +575,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#keep-a-copy-up-to-date-including-deletions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep a copy up to date, including deletions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#google-cloud-storage-to-opensearch-and-back" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -743,6 +754,34 @@
     
   
     Support & Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
   
 
     
@@ -1044,6 +1083,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#keep-a-copy-up-to-date-including-deletions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep a copy up to date, including deletions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#google-cloud-storage-to-opensearch-and-back" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1262,6 +1312,34 @@ same way with <code>GCSConnector</code>.</p>
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
 </code></pre></div>
 <p>Objects that were deleted in the source stay in the destination.</p>
+<h2 id="keep-a-copy-up-to-date-including-deletions">Keep a copy up to date, including deletions<a class="headerlink" href="#keep-a-copy-up-to-date-including-deletions" title="Permanent link">&para;</a></h2>
+<p>Run this on a schedule. <code>sync_changes</code> copies what is new or changed, and <code>sync_deletions</code> removes the rest:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">sync_changes</span><span class="p">,</span> <span class="n">sync_deletions</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.mssql</span><span class="w"> </span><span class="kn">import</span> <span class="n">MSSQLConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.postgres</span><span class="w"> </span><span class="kn">import</span> <span class="n">PostgreSQLConnector</span>
+
+<span class="n">SQL_SERVER</span> <span class="o">=</span> <span class="s2">"DRIVER={ODBC Driver 18 for SQL Server};SERVER=localhost;DATABASE=shop;UID=user;PWD=pass"</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="p">(</span>
+        <span class="n">PostgreSQLConnector</span><span class="p">(</span><span class="s2">"postgresql://user:pass@localhost:5432/db"</span><span class="p">)</span> <span class="k">as</span> <span class="n">postgres</span><span class="p">,</span>
+        <span class="n">MSSQLConnector</span><span class="p">(</span><span class="n">SQL_SERVER</span><span class="p">)</span> <span class="k">as</span> <span class="n">mssql</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="n">tables</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"source_target"</span><span class="p">:</span> <span class="s2">"orders"</span><span class="p">,</span> <span class="s2">"destination_target"</span><span class="p">:</span> <span class="s2">"orders"</span><span class="p">}</span>
+        <span class="n">changes</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sync_changes</span><span class="p">(</span>
+            <span class="n">postgres</span><span class="p">,</span> <span class="n">mssql</span><span class="p">,</span> <span class="n">cursor_field</span><span class="o">=</span><span class="s2">"created_at"</span><span class="p">,</span> <span class="n">state_path</span><span class="o">=</span><span class="s2">"orders.json"</span><span class="p">,</span> <span class="o">**</span><span class="n">tables</span>
+        <span class="p">)</span>
+        <span class="n">deletions</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sync_deletions</span><span class="p">(</span><span class="n">postgres</span><span class="p">,</span> <span class="n">mssql</span><span class="p">,</span> <span class="o">**</span><span class="n">tables</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Copied </span><span class="si">{</span><span class="n">changes</span><span class="o">.</span><span class="n">records_copied</span><span class="si">}</span><span class="s2"> rows and deleted </span><span class="si">{</span><span class="n">deletions</span><span class="o">.</span><span class="n">deleted</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<p>If more than 10% of the rows would be deleted, <code>sync_deletions</code> raises an error instead. See
+<a href="../workflows/#remove-what-was-deleted">Workflows</a>.</p>
 <h2 id="google-cloud-storage-to-opensearch-and-back">Google Cloud Storage to OpenSearch, and back<a class="headerlink" href="#google-cloud-storage-to-opensearch-and-back" title="Permanent link">&para;</a></h2>
 <p><code>JsonLinesSource</code> reads a JSON Lines object record by record. The <code>id</code> of each record becomes the document <code>_id</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>

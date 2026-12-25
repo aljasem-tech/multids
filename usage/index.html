@@ -824,6 +824,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1540,8 +1568,12 @@ driver must be installed on the host.</p>
 
 
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">run_query</span><span class="p">():</span>
-    <span class="n">ac</span> <span class="o">=</span> <span class="n">AthenaConnector</span><span class="p">(</span><span class="n">region_name</span><span class="o">=</span><span class="s2">"eu-central-1"</span><span class="p">)</span>
-    <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">ac</span><span class="o">.</span><span class="n">query_stream</span><span class="p">(</span><span class="s2">"SELECT * FROM sample_table"</span><span class="p">,</span> <span class="n">database</span><span class="o">=</span><span class="s2">"default"</span><span class="p">):</span>
+    <span class="n">ac</span> <span class="o">=</span> <span class="n">AthenaConnector</span><span class="p">(</span>
+        <span class="n">region_name</span><span class="o">=</span><span class="s2">"eu-central-1"</span><span class="p">,</span>
+        <span class="n">database</span><span class="o">=</span><span class="s2">"default"</span><span class="p">,</span>
+        <span class="n">output_location</span><span class="o">=</span><span class="s2">"s3://my-bucket/athena-results/"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">ac</span><span class="o">.</span><span class="n">query_stream</span><span class="p">(</span><span class="s2">"SELECT * FROM sample_table"</span><span class="p">):</span>
         <span class="nb">print</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
 
     <span class="k">await</span> <span class="n">ac</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
@@ -1549,6 +1581,7 @@ driver must be installed on the host.</p>
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run_query</span><span class="p">())</span>
 </code></pre></div>
+<p><code>output_location</code> is where Athena stores the results. It is not needed if the workgroup has one.</p>
 <h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
 <p><code>multids.parquet</code> works with S3, Azure Blob Storage, Google Cloud Storage and local files. Install <code>multids[parquet]</code>.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>

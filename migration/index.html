@@ -628,6 +628,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -742,6 +770,17 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#from-17-to-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.7 to 1.8
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#from-16-to-17" class="md-nav__link">
@@ -978,6 +1017,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-17-to-18" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.7 to 1.8
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-16-to-17" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1077,6 +1127,28 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-17-to-18">From 1.7 to 1.8<a class="headerlink" href="#from-17-to-18" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>OpenSearch <code>scroll()</code>, <code>search_after()</code> and <code>read()</code></td>
+<td>If OpenSearch could search only some shards, or timed out, they raise <code>ConnectorOperationError</code>. Before, the other records were missing without a notice.</td>
+<td>Nothing, or handle the error like any other failed search.</td>
+</tr>
+<tr>
+<td>Upserts on SQL Server</td>
+<td>A block of records is written with an <code>UPDATE</code> and an <code>INSERT</code> instead of one pair per record.</td>
+<td>If triggers of the table expect single rows, check that they handle several.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="from-16-to-17">From 1.6 to 1.7<a class="headerlink" href="#from-16-to-17" title="Permanent link">&para;</a></h2>
 <p><strong>If you used <code>resume=True</code> for uploads to S3, check those objects.</strong> Earlier versions added the whole stream after the
 parts that were already stored, so the object could contain data twice. Compare its size with the source.</p>

@@ -708,6 +708,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../api/" class="md-nav__link">
         
   
@@ -1042,12 +1070,12 @@ decide whether it fits your task.</p>
 <h2 id="what-to-know-before-you-start">What to know before you start<a class="headerlink" href="#what-to-know-before-you-start" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Tables are not created for you.</strong> The destination table must exist. OpenSearch creates an index on the first write.</li>
-<li><strong>Deleted rows are not noticed.</strong> <code>transfer</code> and <code>sync_changes</code> copy rows. They do not remove rows from the
-  destination.</li>
+<li><strong>Deleted rows need a second step.</strong> <code>transfer</code> and <code>sync_changes</code> copy rows. <code>sync_deletions</code> removes the others, but
+  reads all keys of both sides. For very large tables or deletions within seconds, use change data capture.</li>
 <li><strong>SQL is not translated.</strong> Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.</li>
 <li><strong>Redis is a helper, not a destination.</strong> Use it to cache lookups or announce finished work, not to store large tables.</li>
-<li><strong>Athena support is read-only and experimental.</strong> It is not tested against AWS in CI.</li>
+<li><strong>Athena support is read-only and experimental.</strong> It has not been tested against AWS.</li>
 </ul>
 <p>Next: <a href="../recipes/">Transfer recipes</a> or the <a href="../quickstart/">Quickstart</a>.</p>
 

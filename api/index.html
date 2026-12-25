@@ -15,7 +15,7 @@
         <link rel="canonical" href="https://aljasem-tech.github.io/multids/api/">
       
       
-        <link rel="prev" href="../support/">
+        <link rel="prev" href="../cloud-tests/">
       
       
         <link rel="next" href="../plugins/">
@@ -608,6 +608,34 @@
     
   
     Support & Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
   
 
     
@@ -1805,7 +1833,10 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <p><code>upsert(target, records, conflict_columns=[...])</code> inserts new records and updates existing ones. Without
 <code>conflict_columns</code>, the primary key of the table is used; OpenSearch uses <code>_id</code> or <code>id</code>.</p>
 <h3 id="athenaconnector-async-read-only">AthenaConnector (async, read-only)<a class="headerlink" href="#athenaconnector-async-read-only" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code>AthenaConnector(region_name=None, workgroup=None, poll_interval=1.0, max_wait=300.0, ...)
+<div class="highlight"><pre><span></span><code>AthenaConnector(
+    region_name=None, workgroup=None, poll_interval=1.0, max_wait=300.0, ...,
+    database=None, output_location=None,
+)
 </code></pre></div>
 <table>
 <thead>
@@ -1910,6 +1941,10 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <tr>
 <td><code>sync_changes(source, destination, ...)</code></td>
 <td>Copy only new and changed records; import it from <code>multids</code></td>
+</tr>
+<tr>
+<td><code>sync_deletions(source, destination, ...)</code></td>
+<td>Delete the records that are no longer in the source; import it from <code>multids</code></td>
 </tr>
 <tr>
 <td><code>stream_transfer(source, destination, ...)</code></td>

@@ -620,6 +620,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#upserts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upserts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#large-results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -721,6 +732,34 @@
     
   
     Support & Compatibility
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cloud-tests/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cloud Tests
   
 
     
@@ -1011,6 +1050,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#upserts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Upserts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#large-results" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1059,8 +1109,8 @@ with both databases on one laptop. They show which settings matter; measure with
 <ol>
 <li><strong>Find the slow side.</strong> Read the source without writing (<code>async for row in mysql.fetch_rows(...)</code>), and compare the
    time with the whole transfer.</li>
-<li><strong>Prefer inserts for a first load.</strong> PostgreSQL and SQL Server need one statement per row for an upsert. From MySQL to
-   PostgreSQL, inserts copied about 17,000 rows per second and upserts about 2,700.</li>
+<li><strong>Prefer inserts for a first load.</strong> From MySQL to PostgreSQL, inserts copied about 27,500 rows per second and upserts
+   about 13,700.</li>
 <li><strong>Only copy what has changed.</strong> After the first load, use
    <a href="../workflows/#copy-only-what-has-changed"><code>sync_changes()</code></a>.</li>
 </ol>
@@ -1077,17 +1127,17 @@ with both databases on one laptop. They show which settings matter; measure with
 <tr>
 <td><code>batch_size</code> (1,000)</td>
 <td>Larger batches need fewer requests and more memory.</td>
-<td>100: 13,500 rows/s. 1,000: 20,000 rows/s. 5,000: 14,700 rows/s.</td>
+<td>100: 17,800 rows/s. 1,000: 27,500 rows/s. 5,000: 29,200 rows/s.</td>
 </tr>
 <tr>
 <td><code>concurrency</code> (1)</td>
 <td>Writes this many batches at the same time, in any order. It helps when the destination is slow or far away.</td>
-<td>Upserts with 4: 3,500 instead of 2,700 rows/s. Inserts: no gain, because reading was the limit.</td>
+<td>Upserts with 4: 23,800 instead of 13,700 rows/s. Inserts: no gain, because reading was the limit.</td>
 </tr>
 <tr>
 <td><code>auto_convert</code> (<code>True</code>)</td>
 <td>Converts each value to the type of the destination.</td>
-<td>Without it: 22,000 instead of about 17,000 to 20,000 rows/s. Turn it off only if the types already match.</td>
+<td>No clear difference. Leave it on.</td>
 </tr>
 </tbody>
 </table>
@@ -1151,7 +1201,7 @@ with both databases on one laptop. They show which settings matter; measure with
 </table>
 <ul>
 <li><strong>How many?</strong> At least one for each task or thread that works at the same time. With 10 threads and a query of 20 ms,
-  1 connection ran 31 queries per second, 4 ran 107, and 10 ran 176. The server has a limit for all programs together
+  1 connection ran 30 queries per second, 4 ran 113, and 10 ran 217. The server has a limit for all programs together
   (PostgreSQL: 100 by default), so count every process.</li>
 <li><strong>Threads:</strong> the sync connectors can be shared between threads. In async code, use one connector for each event loop.</li>
 <li><strong>Is it full?</strong> <code>pool_stats</code> shows <code>active</code>, <code>idle</code> and <code>max_size</code>. If <code>active</code> is always at the limit, increase
@@ -1187,6 +1237,13 @@ with both databases on one laptop. They show which settings matter; measure with
 </table>
 <p>Parquet files are read and written through a temporary file, so the disk needs space for one whole file. Pass <code>columns</code>
 to read only what you need: skipped columns are not converted. <code>batch_size</code> is the number of rows in memory.</p>
+<h2 id="upserts">Upserts<a class="headerlink" href="#upserts" title="Permanent link">&para;</a></h2>
+<ul>
+<li>PostgreSQL and SQL Server receive records in blocks. Records with the same fields in the same call form a block, so
+  records with changing sets of fields are slower.</li>
+<li>Two cases are written one by one: on SQL Server, <code>conflict_resolution="skip"</code>, and a block in which the database finds
+  the same key twice, for example <code>a</code> and <code>A</code> with a collation that ignores case.</li>
+</ul>
 <h2 id="large-results">Large results<a class="headerlink" href="#large-results" title="Permanent link">&para;</a></h2>
 <ul>
 <li>PostgreSQL and SQL Server: use <code>stream_records()</code> instead of <code>fetch_rows()</code>, which loads all rows first. <code>transfer()</code>
