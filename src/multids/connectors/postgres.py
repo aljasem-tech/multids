@@ -478,10 +478,9 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
                 pool = await self._get_pool()
                 async with pool.acquire(**self._acquire_options) as conn, conn.transaction():
                     for cols, rows in groups:
-                        stmt = await conn.prepare(_build_insert(cols))
-                        for row in rows:
-                            await stmt.fetch(*(row[col] for col in cols))
-                            written += _affected_rows(stmt.get_statusmsg())
+                        # One execution per record, sent together. RETURNING gives one result per written row.
+                        values = [tuple(row[col] for col in cols) for row in rows]
+                        written += len(await conn.fetchmany(f"{_build_insert(cols)} RETURNING 1", values))
             except ConnectorDependencyError:
                 raise
             except asyncio.CancelledError:

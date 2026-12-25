@@ -16,7 +16,6 @@ from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import (
-    group_by_columns,
     map_sql_type,
     rows_by_columns,
     split_bulk_insert_args,
@@ -26,6 +25,7 @@ from ...schema import (
 )
 from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
+from .._mssql_upsert import Steps, upsert_steps
 from .._secret import Secret
 from ._pool import SyncPool
 
@@ -44,6 +44,25 @@ def _is_connection_error(exc: Exception) -> bool:
 def _bind(sql: str, params: Sequence[Any] | Mapping[str, Any] | None, named: Mapping[str, Any]) -> tuple[str, list]:
     sql, values = bind_params(sql, params, named, QMARK)
     return sql, [to_mssql_param(value) for value in values]
+
+
+def _run_steps(cursor: Any, steps: Steps) -> int:
+    """Run the statements of an upsert and return the number of written rows."""
+    try:
+        step = next(steps)
+        while True:
+            try:
+                if step.kind == "many":
+                    cursor.executemany(step.sql, step.params)
+                else:
+                    cursor.execute(step.sql, step.params)
+                result = cursor.fetchall() if step.kind == "rows" else cursor.rowcount
+            except Exception as exc:
+                step = steps.throw(exc)
+            else:
+                step = steps.send(result)
+    except StopIteration as done:
+        return done.value
 
 
 class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
@@ -355,10 +374,11 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             return self.execute(f"DELETE FROM {target} WHERE {where}", (id,))
         return self.execute(f"DELETE FROM {target} WHERE {where}", id=id)
 
-    def upsert(  # noqa: C901
-        self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any
-    ) -> BulkWriteResult:
-        """Insert or update records using MSSQL per-row UPDATE-then-INSERT.
+    def upsert(self, target: str, records: Iterable[Mapping[str, Any]], /, **kwargs: Any) -> BulkWriteResult:
+        """Insert or update records with one UPDATE and one INSERT per 1,000 records.
+
+        If that fails, these records are written one by one. All records are
+        written in a single transaction.
 
         Kwargs
         ------
@@ -388,69 +408,28 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             schema = self.discover_schema(target)
             conflict_columns = list(schema.primary_key)
 
-        groups = group_by_columns(records_list)
-        written = 0
-
-        def run() -> None:  # noqa: C901
-            nonlocal written
+        def run() -> int:
             try:
                 with self._cursor() as (conn, cursor):
-                    try:
-                        cursor.fast_executemany = True
-                    except Exception:
-                        pass
-                    for cols, rows in groups:
-                        key_cols = conflict_columns or cols
-                        non_key_cols = [c for c in cols if c not in key_cols]
-                        pk_eq = " AND ".join(f"{self._quote_identifier(c)} = ?" for c in key_cols)
-                        if conflict_resolution == "skip":
-                            # Only fill columns that are NULL in the existing row.
-                            set_clause = ", ".join(
-                                f"{c} = ISNULL({c}, ?)" for c in map(self._quote_identifier, non_key_cols)
-                            )
-                        else:
-                            set_clause = ", ".join(f"{self._quote_identifier(c)} = ?" for c in non_key_cols)
-                        # With only key columns there is nothing to update on conflict.
-                        insert_only = upsert_mode == "ignore" or not non_key_cols
-                        insert_cols = ", ".join(map(self._quote_identifier, cols))
-                        insert_placeholders = ", ".join("?" for _ in cols)
-
-                        for record in rows:
-                            record = {column: to_mssql_param(value) for column, value in record.items()}
-                            values = [record[c] for c in cols]
-                            if insert_only:
-                                cursor.execute(
-                                    f"SELECT 1 FROM {target} WHERE {pk_eq}",
-                                    [record[c] for c in key_cols],
-                                )
-                                if cursor.fetchone():
-                                    continue
-                                cursor.execute(
-                                    f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
-                                    values,
-                                )
-                                written += cursor.rowcount or 0
-                            else:
-                                update_values = [record[c] for c in non_key_cols] + [record[c] for c in key_cols]
-                                cursor.execute(
-                                    f"UPDATE {target} SET {set_clause} WHERE {pk_eq}",
-                                    update_values,
-                                )
-                                if cursor.rowcount and cursor.rowcount > 0:
-                                    written += cursor.rowcount
-                                else:
-                                    cursor.execute(
-                                        f"INSERT INTO {target} ({insert_cols}) VALUES ({insert_placeholders})",
-                                        values,
-                                    )
-                                    written += cursor.rowcount or 0
+                    cursor.fast_executemany = True
+                    steps = upsert_steps(
+                        target,
+                        records_list,
+                        conflict_columns,
+                        insert_only=upsert_mode == "ignore",
+                        keep_existing=conflict_resolution == "skip",
+                        quote=self._quote_identifier,
+                        convert=to_sql_param,
+                    )
+                    written = _run_steps(cursor, steps)
                     conn.commit()
+                    return written
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
                 raise map_pyodbc_error(exc, operation="mssql.upsert") from exc
 
-        run_operation_sync(
+        written = run_operation_sync(
             run,
             config=self.retry_config,
             backend=_BACKEND,

@@ -36,6 +36,9 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
 
 _BACKEND = "postgres"
 _PREFETCH_ROWS = 1_000
+_UPSERT_ROWS = 500
+#: SQLSTATE of an upsert that contains the same key more than once.
+_REPEATED_KEY = "21000"
 
 #: Type OIDs of json and jsonb.
 _JSON_OIDS = frozenset({114, 3802})
@@ -110,6 +113,21 @@ def _end(conn: Any, cursor: Any = None) -> bool:
         return False
     except Exception:
         return True
+
+
+def _upsert_rows(cursor: Any, statement: str, rows: list[tuple]) -> int:
+    """Write all rows with one statement. ``VALUES %s`` in the statement stands for the rows."""
+    cursor.execute("SAVEPOINT multids_upsert")
+    try:
+        execute_values(cursor, statement, rows, page_size=len(rows))
+    except Exception as exc:
+        if getattr(exc, "pgcode", None) != _REPEATED_KEY:
+            raise
+        # One statement cannot update a row twice, so records with the same key are written one after the other.
+        cursor.execute("ROLLBACK TO SAVEPOINT multids_upsert")
+        placeholders = ", ".join(["%s"] * len(rows[0]))
+        cursor.executemany(statement.replace("VALUES %s ", f"VALUES ({placeholders}) ", 1), rows)
+    return cursor.rowcount or 0
 
 
 def _bind(query: str, params: Any, named: Mapping[str, Any]) -> tuple[str, Any]:
@@ -483,12 +501,11 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             non_key_cols = [c for c in cols if c not in (conflict_columns or cols)]
             quoted_cols = [self._quote_identifier(c) for c in cols]
             quoted_conflict = [self._quote_identifier(c) for c in conflict_columns or cols]
-            placeholders = ", ".join(["%s"] * len(cols))
             cols_sql = ", ".join(quoted_cols)
             # With only key columns there is nothing to update on conflict.
             if upsert_mode == "ignore" or not non_key_cols:
                 return (
-                    f"INSERT INTO {target} ({cols_sql}) VALUES ({placeholders}) "
+                    f"INSERT INTO {target} ({cols_sql}) VALUES %s "
                     f"ON CONFLICT ({', '.join(quoted_conflict)}) DO NOTHING"
                 )
             if conflict_resolution == "skip":
@@ -503,7 +520,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                     f"{self._quote_identifier(c)} = EXCLUDED.{self._quote_identifier(c)}" for c in non_key_cols
                 )
             return (
-                f"INSERT INTO {target} AS existing ({cols_sql}) VALUES ({placeholders}) "
+                f"INSERT INTO {target} AS existing ({cols_sql}) VALUES %s "
                 f"ON CONFLICT ({', '.join(quoted_conflict)}) DO UPDATE SET {set_clauses}"
             )
 
@@ -516,11 +533,11 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                     with conn.cursor() as cur:
                         for cols, rows in groups:
                             json_columns = self._json_columns(cur, target, cols) if _has_list(rows) else set()
-                            cur.executemany(
-                                _build_insert(cols),
-                                [tuple(_query_param(row[col], col in json_columns) for col in cols) for row in rows],
-                            )
-                            written += cur.rowcount or 0
+                            values = [
+                                tuple(_query_param(row[col], col in json_columns) for col in cols) for row in rows
+                            ]
+                            for start in range(0, len(values), _UPSERT_ROWS):
+                                written += _upsert_rows(cur, _build_insert(cols), values[start : start + _UPSERT_ROWS])
                     conn.commit()
             except ConnectorDependencyError:
                 raise

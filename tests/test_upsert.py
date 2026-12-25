@@ -50,15 +50,9 @@ class _FakeConn:
     def __init__(self):
         self.statements = []
 
-    async def prepare(self, stmt):
+    async def fetchmany(self, stmt, args):
         self.statements.append(stmt)
-        return self
-
-    async def fetch(self, *args):
-        return []
-
-    def get_statusmsg(self):
-        return "INSERT 0 1"
+        return [(1,) for _ in args]
 
     def transaction(self):
         return self
@@ -265,8 +259,10 @@ class _FakeSyncPgCursor:
         self.rowcount = 2
         self.executed = []
 
-    def executemany(self, stmt, params):
+    def execute(self, stmt, params=None):
         self.executed.append((stmt, params))
+
+    executemany = execute
 
     def __enter__(self):
         return self
@@ -292,16 +288,39 @@ class _FakeSyncPgConn:
         self.rolled_back = True
 
 
-def test_sync_postgres_upsert():
-    conn = SyncPostgreSQLConnector("postgresql://localhost:5432/db")
+def _run_sync_postgres_upsert(monkeypatch, error=None):
+    from multids.connectors.sync import postgres
+
     fake = _FakeSyncPgConn()
+
+    def execute_values(cursor, stmt, rows, page_size):
+        cursor.executed.append((stmt, rows))
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(postgres, "execute_values", execute_values)
+    conn = SyncPostgreSQLConnector("postgresql://localhost:5432/db")
     conn._pool = SyncPool(lambda: fake, PoolConfig())
     records = [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]
     result = conn.upsert("users", records, upsert_mode="insert_or_update", conflict_columns=["id"])
     assert result.items_written == 2
-    stmt = fake.cursor().executed[0][0]
-    assert "ON CONFLICT" in stmt
+    return [stmt for stmt, _ in fake.cursor().executed]
+
+
+def test_sync_postgres_upsert(monkeypatch):
+    savepoint, stmt = _run_sync_postgres_upsert(monkeypatch)
+    assert savepoint.startswith("SAVEPOINT")
+    assert "VALUES %s ON CONFLICT" in stmt
     assert "DO UPDATE SET" in stmt
+
+
+def test_sync_postgres_upsert_writes_repeated_keys_one_by_one(monkeypatch):
+    class RepeatedKeyError(Exception):
+        pgcode = "21000"
+
+    *_, rollback, stmt = _run_sync_postgres_upsert(monkeypatch, RepeatedKeyError())
+    assert rollback.startswith("ROLLBACK TO SAVEPOINT")
+    assert "VALUES (%s, %s) ON CONFLICT" in stmt
 
 
 def test_sync_postgres_upsert_invalid_mode():

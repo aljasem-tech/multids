@@ -94,12 +94,20 @@ def test_only_missing_parts_are_sent_and_the_order_is_kept(tmp_path):
     checkpoint.add(2, digest_of(b"b"), "stored 2")
     sent = []
 
-    async def send(number, data):
-        await asyncio.sleep(0.02 / number)
-        sent.append(number)
-        return f"sent {number}"
+    async def main():
+        last_sent = asyncio.Event()
 
-    result = asyncio.run(upload_parts(parts(b"a", b"b", b"c"), send, 4, checkpoint))
+        async def send(number, data):
+            if number == 3:
+                last_sent.set()
+            else:
+                await last_sent.wait()
+            sent.append(number)
+            return f"sent {number}"
+
+        return await upload_parts(parts(b"a", b"b", b"c"), send, 4, checkpoint)
+
+    result = asyncio.run(main())
     assert result == ["sent 1", "stored 2", "sent 3"]
     assert sent == [3, 1]
     assert sorted(reopen(tmp_path / "x").parts) == [1, 2, 3]

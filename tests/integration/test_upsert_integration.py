@@ -8,7 +8,10 @@ drops its own uniquely-named table.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -302,5 +305,105 @@ async def test_copy_with_explicit_columns_writes_null_for_missing_fields(backend
         )
 
         assert await table.rows() == [(1, None, None), (2, None, 2)]
+    finally:
+        await table.drop()
+
+
+@all_backends
+@pytest.mark.parametrize("mode", ["insert_or_update", "ignore"])
+async def test_upsert_of_many_rows_with_repeated_keys(backend, mode):
+    """Rows are sent in blocks, but the result is that of writing one after the other."""
+    table = Table(connect(backend))
+    try:
+        await table.create(ITEM_COLUMNS)
+        existing = {i: (i, "old", None) for i in range(0, 3000, 3)}
+        await table.insert([{"id": i, "name": name, "qty": qty} for i, name, qty in existing.values()])
+
+        records = [{"id": i % 2700, "name": f"n{i}", "qty": None if i % 7 == 0 else i} for i in range(3100)]
+        written = await table.upsert(records, upsert_mode=mode)
+
+        expected: dict[Any, tuple[Any, ...]] = dict(existing)
+        for record in records:
+            if mode == "insert_or_update" or record["id"] not in expected:
+                expected[record["id"]] = tuple(record.values())
+        assert await table.rows() == sorted(expected.values())
+        if not backend.startswith("mysql"):  # MySQL counts an updated row twice.
+            assert written == (3100 if mode == "insert_or_update" else len(expected) - len(existing))
+    finally:
+        await table.drop()
+
+
+@all_backends
+async def test_upsert_with_keys_that_only_the_database_considers_equal(backend):
+    table = Table(connect(backend))
+    try:
+        await table.create("id VARCHAR(20) PRIMARY KEY, qty INT")
+        await table.upsert([{"id": key, "qty": number} for number, key in enumerate(["a", "b", "A", "c", "ü"])])
+
+        rows = dict(await table.rows("id, qty"))
+        if backend.startswith("postgres"):
+            assert rows == {"a": 0, "b": 1, "A": 2, "c": 3, "ü": 4}
+        else:  # MySQL and SQL Server ignore the case by default.
+            assert {key.lower(): qty for key, qty in rows.items()} == {"a": 2, "b": 1, "c": 3, "ü": 4}
+    finally:
+        await table.drop()
+
+
+@pytest.mark.parametrize("backend", [name for name in BACKENDS if name.endswith("-async")])
+async def test_upserts_of_the_same_new_rows_at_the_same_time(backend):
+    """Every upsert succeeds, or fails completely, and no row is lost."""
+    table = Table(connect(backend))
+    try:
+        await table.create(ITEM_COLUMNS)
+
+        async def write(name: str) -> bool:
+            try:
+                await table.upsert([{"id": i, "name": name, "qty": i} for i in range(500)])
+                return True
+            except ConnectorError:
+                return False
+
+        succeeded = await asyncio.gather(*(write(f"writer {number}") for number in range(4)))
+
+        assert any(succeeded)
+        rows = await table.rows()
+        assert [(id, qty) for id, _, qty in rows] == [(i, i) for i in range(500)]
+        assert {name for _, name, _ in rows} <= {f"writer {n}" for n, done in enumerate(succeeded) if done}
+    finally:
+        await table.drop()
+
+
+@all_backends
+async def test_upsert_of_many_rows_keeps_every_type(backend):
+    name = backend.partition("-")[0]
+    binary = {"postgres": "BYTEA", "mysql": "VARBINARY(20)", "mssql": "VARBINARY(20)"}[name]
+    moment = {"postgres": "TIMESTAMP", "mysql": "DATETIME(6)", "mssql": "DATETIME2(6)"}[name]
+    text = {"postgres": "TEXT", "mysql": "TEXT", "mssql": "NVARCHAR(MAX)"}[name]
+    clock = {"postgres": "TIME", "mysql": "VARCHAR(20)", "mssql": "TIME(6)"}[name]
+    table = Table(connect(backend))
+    columns = "id, price, at, day, raw, words, clock"
+    try:
+        await table.create(
+            f"id INT PRIMARY KEY, price DECIMAL(12, 4), at {moment}, day DATE, "
+            f"raw {binary}, words {text}, clock {clock}"
+        )
+        start = datetime(2026, 1, 1, 12, 0, 0, 123456)
+        records = [
+            {
+                "id": i,
+                "price": Decimal(i) / 16 if i % 5 else None,
+                "at": start + timedelta(microseconds=i),
+                "day": date(2026, 1, 1 + i % 28),
+                "raw": bytes([i % 256, 0, 255]) if i % 3 else None,
+                "words": "ü€😀" * (i % 40),
+                "clock": time(1, 2, 3, i) if name != "mysql" else f"01:02:03.{i}",
+            }
+            for i in range(1200)
+        ]
+        await table.upsert(records[:700])
+        await table.upsert(records)
+
+        rows = await table.rows(columns)
+        assert [(*row[:4], row[4] and bytes(row[4]), *row[5:]) for row in rows] == [tuple(r.values()) for r in records]
     finally:
         await table.drop()

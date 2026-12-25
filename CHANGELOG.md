@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster upserts** for PostgreSQL and SQL Server: records are sent in blocks instead of one by one.
+
 ## [1.7.0] - 2026-12-25
 
 ### Added
