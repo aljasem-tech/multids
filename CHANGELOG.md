@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-25
+
 ### Added
 
 - **Incremental sync:** `sync_changes()` copies only the records that are new or changed since the last run.
