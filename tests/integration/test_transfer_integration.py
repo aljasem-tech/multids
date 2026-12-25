@@ -90,6 +90,18 @@ def _checkpoint_position(checkpoint: Path) -> int:
         return 0
 
 
+def _final_position(checkpoint: Path) -> int:
+    """Read the checkpoint of a killed process. Windows can deny access for a moment."""
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            return json.loads(checkpoint.read_text(encoding="utf-8"))["records_read"]
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
+
+
 async def _assert_complete(pair: Pair, destination: str) -> None:
     rows = await pair.destination.rows(destination, "id, name")
     assert rows == [{"id": i, "name": f"row {i}"} for i in range(ROWS)]
@@ -128,7 +140,7 @@ async def test_killed_transfer_resumes_without_loss_or_duplicates(pair: Pair, tm
         process.kill()
         kills += process.wait(timeout=30) != 0
     assert kills == 2
-    assert 900 <= _checkpoint_position(checkpoint) < ROWS
+    assert 900 <= _final_position(checkpoint) < ROWS
 
     assert _start_worker(pair, source, destination, checkpoint, crash_after=-1).wait(timeout=60) == 0
     await _assert_complete(pair, destination)

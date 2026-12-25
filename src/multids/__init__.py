@@ -15,6 +15,7 @@ __all__ = [
     "plugins",
     "reliability",
     "schema",
+    "tables",
     "secret_providers",
     "telemetry",
     "workflows",
@@ -30,6 +31,7 @@ __all__ = [
     "TypedRecordWriter",
     "sync_changes",
     "sync_deletions",
+    "create_table",
     "BaseModel",
     "ValidationError",
 ]
@@ -48,4 +50,5 @@ from .models import (  # noqa: F401
     to_dict,
     validate_record,
 )
+from .tables import create_table  # noqa: F401
 from .workflows import TransferCursor, TransferResult, stream_transfer, transfer

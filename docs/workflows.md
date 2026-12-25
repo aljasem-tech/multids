@@ -130,6 +130,54 @@ A damaged checkpoint file raises `ValueError` instead of silently starting again
   PostgreSQL returns Python objects.
 - OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.
 
+## Create the destination table
+
+With `create_table=True`, `transfer` and `sync_changes` create the destination table if it does not exist. The source must
+be the name of a table, and both sides PostgreSQL, MySQL or SQL Server:
+
+```python
+from multids import transfer
+
+result = await transfer(
+    mysql,
+    postgres,
+    source_target="orders",
+    destination_target="orders",
+    create_table=True,
+    write_mode="upsert",
+)
+```
+
+To see the statement first, or to create the table separately, call `create_table`:
+
+```python
+from multids import create_table
+
+preview = await create_table(
+    mysql,
+    postgres,
+    source_target="orders",
+    destination_target="orders",
+    column_types={"total": "NUMERIC(12, 2)"},
+    dry_run=True,
+)
+print(preview.sql)
+```
+
+- **An existing table is never changed or dropped**, even if its columns differ.
+- **Copied:** the names and types of the columns, which of them can be empty, and the primary key. **Not copied:** indexes,
+  foreign keys, defaults, checks and generated values. Add what you need before you use the table.
+- **Every type can hold the values of the source.** Some are therefore larger: `INT UNSIGNED` of MySQL becomes `BIGINT`,
+  and text columns get twice the length in SQL Server, which counts an emoji as two characters.
+- **If no type is certain, `ValueError` names the column**, for example for arrays, or for a `NUMERIC` without precision that
+  goes to MySQL. Choose the type with `column_types`.
+- **Text in the primary key** is compared exactly in MySQL and SQL Server, so `a` and `A` stay two records. It holds up to
+  768 characters in MySQL and 450 in SQL Server, or 255 and 450 if the source has no limit. Longer values raise an error.
+- `primary_key=["order_no"]` sets another key, for example if the source has none. An upsert needs one.
+
+In `transfer` and `sync_changes`, set these options with a dictionary:
+`create_table={"primary_key": ["order_no"], "column_types": {"total": "NUMERIC(12, 2)"}}`.
+
 ## Copy only what has changed
 
 `sync_changes` copies the records that are new or changed since its last run. Run it as often as you like:

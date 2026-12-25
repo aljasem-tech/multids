@@ -3,6 +3,10 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.8 to 1.9
+
+Nothing has to be changed.
+
 ## From 1.7 to 1.8
 
 **If you copied data out of OpenSearch with an earlier version, compare the number of records with the

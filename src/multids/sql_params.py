@@ -59,6 +59,19 @@ def escape_colons(query: str, *, mysql: bool) -> str:
     return literals.sub(escape, query)
 
 
+def placeholder(column: str) -> str:
+    """Return the name of the placeholder for a column. Columns such as ``unit price`` get another name."""
+    return column if re.fullmatch(r"\w+", column) else "column_" + column.encode("utf-8").hex()
+
+
+def placeholder_rows(columns: Sequence[str], rows: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """Return rows that all have ``columns``, with the names of :func:`placeholder` as keys."""
+    names = {column: placeholder(column) for column in columns}
+    if all(column == name for column, name in names.items()):
+        return rows
+    return [{names[column]: value for column, value in row.items()} for row in rows]
+
+
 def bind_params(  # noqa: C901
     query: str, params: Sequence[Any] | Mapping[str, Any] | None, named: Mapping[str, Any], style: str
 ) -> tuple[str, Any]:

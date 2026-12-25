@@ -28,7 +28,8 @@ decide whether it fits your task.
 
 ## What to know before you start
 
-- **Tables are not created for you.** The destination table must exist. OpenSearch creates an index on the first write.
+- **Only simple tables are created for you.** `create_table=True` copies columns, types and the primary key, but no
+  indexes, foreign keys or defaults. OpenSearch creates an index on the first write.
 - **Deleted rows need a second step.** `transfer` and `sync_changes` copy rows. `sync_deletions` removes the others, but
   reads all keys of both sides. For very large tables or deletions within seconds, use change data capture.
 - **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit

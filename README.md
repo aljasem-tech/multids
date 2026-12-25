@@ -414,6 +414,7 @@ asyncio.run(main())
 More tools for moving data:
 
 - `transfer()` copies a table or query to another database or to OpenSearch, and can resume after a failure.
+  With `create_table=True`, it also creates the table in PostgreSQL, MySQL and SQL Server.
 - `sync_changes()` copies only the records that are new or changed since the last run, and `sync_deletions()` removes
   those that were deleted.
 - `multids.jsonlines` and `multids.parquet` read and write files with records, in object storage or on disk.

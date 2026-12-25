@@ -22,8 +22,8 @@ from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
-from ...sql_params import escape_colons
+from ...schema import describe_column, group_by_columns, split_table_name, to_sql_params
+from ...sql_params import escape_colons, placeholder, placeholder_rows
 from ...telemetry import Telemetry
 from .._secret import Secret
 from ..sql import connect_to_url, engine_pool_options
@@ -150,8 +150,8 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def _insert_statement(self, table: str, columns: list[str]) -> Any:
         """Build a parameterised INSERT statement for the given columns."""
         column_list = ", ".join(self._quote_identifier(column) for column in columns)
-        placeholders = ", ".join(f":{column}" for column in columns)
-        return text(f"INSERT INTO {table} ({column_list}) VALUES ({placeholders})")
+        placeholders = ", ".join(f":{placeholder(column)}" for column in columns)
+        return self._text(f"INSERT INTO {table} ({column_list}) VALUES ({placeholders})")
 
     def fetch_rows(self, query: str, **params: Any) -> Iterator[dict]:
         """Stream rows from a query as dictionaries."""
@@ -244,7 +244,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            params = [to_sql_params(record) for record in group]
+            params = placeholder_rows(columns, [to_sql_params(record) for record in group])
             conn.execute(self._insert_statement(table, columns), params)
 
     def bulk_insert(
@@ -384,14 +384,13 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
 
         def _build_sql(cols: list[str]) -> str:  # noqa: C901
             quoted_cols = [self._quote_identifier(c) for c in cols]
+            values = ", ".join(f":{placeholder(c)}" for c in cols)
             non_key_cols = [c for c in cols if c not in (conflict_columns or ())]
 
             if is_mysql:
                 if upsert_mode == "ignore":
                     # Duplicates are skipped below. INSERT IGNORE would hide other errors too.
-                    sql = (
-                        f"INSERT INTO {target} ({', '.join(quoted_cols)}) VALUES ({', '.join(f':{c}' for c in cols)})"
-                    )
+                    sql = f"INSERT INTO {target} ({', '.join(quoted_cols)}) VALUES ({values})"
                 else:
                     if conflict_resolution == "skip":
                         set_clauses = ", ".join(
@@ -408,22 +407,16 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                         set_clauses = f"{quoted_cols[0]} = {quoted_cols[0]}"
                     sql = (
                         f"INSERT INTO {target} ({', '.join(quoted_cols)}) "
-                        f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                        f"VALUES ({values}) "
                         f"ON DUPLICATE KEY UPDATE {set_clauses}"
                     )
             else:
                 # SQLite
                 if upsert_mode == "ignore":
-                    sql = (
-                        f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) "
-                        f"VALUES ({', '.join(f':{c}' for c in cols)})"
-                    )
+                    sql = f"INSERT OR IGNORE INTO {target} ({', '.join(quoted_cols)}) " f"VALUES ({values})"
                 elif upsert_mode == "replace" and conflict_resolution == "latest_wins":
                     # Replaces the whole row, so omitted columns are reset.
-                    sql = (
-                        f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) "
-                        f"VALUES ({', '.join(f':{c}' for c in cols)})"
-                    )
+                    sql = f"INSERT OR REPLACE INTO {target} ({', '.join(quoted_cols)}) " f"VALUES ({values})"
                 else:
                     if conflict_resolution == "skip":
                         updates = [
@@ -437,7 +430,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                     action = f"DO UPDATE SET {', '.join(updates)}" if updates else "DO NOTHING"
                     sql = (
                         f"INSERT INTO {target} AS existing ({', '.join(quoted_cols)}) "
-                        f"VALUES ({', '.join(f':{c}' for c in cols)}) "
+                        f"VALUES ({values}) "
                         f"ON CONFLICT {key}{action}"
                     )
             return sql
@@ -445,7 +438,8 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         # MySQL sends many rows in one statement, except for "ignore", which handles duplicates row by row.
         size = _UPSERT_ROWS if is_mysql and upsert_mode != "ignore" else 1
         statements = [
-            (_build_sql(cols), [to_sql_params(row) for row in rows]) for cols, rows in group_by_columns(records_list)
+            (_build_sql(cols), placeholder_rows(cols, [to_sql_params(row) for row in rows]))
+            for cols, rows in group_by_columns(records_list)
         ]
 
         def run() -> BulkWriteResult:
@@ -453,7 +447,7 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
                     for sql, rows in statements:
-                        statement = text(sql)
+                        statement = self._text(sql)
                         for start in range(0, len(rows), size):
                             batch = rows[start : start + size]
                             try:
@@ -495,22 +489,16 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         # MySQL 8 returns these names in upper case unless they are aliased.
         sql = f"""
             SELECT column_name AS column_name, data_type AS data_type,
-                is_nullable AS is_nullable, column_key AS column_key
+                is_nullable AS is_nullable, column_key AS column_key, column_type AS column_type,
+                character_maximum_length AS character_maximum_length, numeric_precision AS numeric_precision,
+                numeric_scale AS numeric_scale, datetime_precision AS datetime_precision
             FROM information_schema.columns
             WHERE {where}
             ORDER BY ordinal_position
         """
         fields: list[SchemaField] = []
         for row in self.stream_records(sql, **bind):
-            fields.append(
-                SchemaField(
-                    name=str(row["column_name"]),
-                    type=str(row["data_type"]),
-                    multids_type=map_sql_type(str(row["data_type"])),
-                    nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
-                    primary_key=str(row.get("column_key", "")).upper() == "PRI",
-                )
-            )
+            fields.append(describe_column(row, primary_key=str(row.get("column_key", "")).upper() == "PRI"))
         pk = tuple(f.name for f in fields if f.primary_key)
         return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=pk)
 

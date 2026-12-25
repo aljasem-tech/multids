@@ -871,6 +871,51 @@ async def _iter_batches(
         yield _Batch(number, records, position, cursor)
 
 
+async def _source_query(source: Any, target: Any) -> Any:
+    """Return a query for the name of a table, because the SQL connectors read queries. Keep every other target."""
+    if not isinstance(target, str) or any(map(str.isspace, target)) or not hasattr(source, "_quote_identifier"):
+        return target
+    schema = await _discover_schema(source, target)
+    return f"SELECT * FROM {target}" if schema is not None and schema.fields else target
+
+
+async def _create_destination(
+    source: Any,
+    destination: Any,
+    src_target: Optional[str],
+    dst_target: str,
+    create_table: bool | Mapping[str, Any],
+    schema_mapping: Optional[dict[str, str]],
+    write_mode: str,
+    destination_kwargs: Optional[dict[str, Any]],
+) -> None:
+    """Create the destination table unless it exists. ``create_table`` is True or holds options."""
+    from .tables import create_table as create
+
+    options: dict[str, Any] = {} if create_table is True else dict(create_table or {})
+    unknown = options.keys() - {"primary_key", "column_types"}
+    if unknown:
+        raise ValueError(f"create_table has no option {sorted(unknown)[0]!r}; use primary_key and column_types")
+    if src_target is None:
+        raise ValueError("create_table needs source_target")
+    if write_mode == UPSERT and options.get("primary_key") is None:
+        options["primary_key"] = (destination_kwargs or {}).get("conflict_columns")
+    tables: dict[str, Any] = {
+        "source_target": src_target,
+        "destination_target": dst_target,
+        "schema_mapping": schema_mapping,
+    }
+    preview = await create(source, destination, **tables, **options, dry_run=True)
+    if preview.existed:
+        return
+    if write_mode == UPSERT and not preview.primary_key:
+        raise ValueError(
+            f"{src_target!r} has no primary key, which write_mode='upsert' needs; "
+            "use create_table={'primary_key': [...]}"
+        )
+    await create(source, destination, **tables, **options)
+
+
 async def _run_transfer(  # noqa: C901
     source: Any,
     destination: Any,
@@ -897,6 +942,7 @@ async def _run_transfer(  # noqa: C901
     resume: bool,
     cursor_field: Optional[str],
     write_mode: str,
+    create_table: bool | Mapping[str, Any],
 ) -> AsyncGenerator[TransferProgress, None]:
     """Run a transfer, yielding a snapshot after each written batch. Totals are kept in ``counters``."""
     if concurrency <= 0:
@@ -910,6 +956,10 @@ async def _run_transfer(  # noqa: C901
     src_target, dst_target = _resolve_transfer_targets(
         source_target, source_args, destination_target, destination_args
     )
+    if create_table is not False:
+        await _create_destination(
+            source, destination, src_target, dst_target, create_table, schema_mapping, write_mode, destination_kwargs
+        )
     store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
     cursor_state = store.load_cursor() if store is not None else None
     if cursor_state is not None:
@@ -926,13 +976,13 @@ async def _run_transfer(  # noqa: C901
         return await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
 
     async def write(batch: _Batch) -> TransferProgress:
-        await write_batch(dst_target, batch.records, **(destination_kwargs or {}))
+        await _resolve_any(write_batch(dst_target, batch.records, **(destination_kwargs or {})))
         _finish_batch(counters, batch)
         if store is not None:
             _save_checkpoint(store, counters)
         return _snapshot(counters)
 
-    source_records = source.read(src_target, **(source_kwargs or {}))
+    source_records = source.read(await _source_query(source, src_target), **(source_kwargs or {}))
     tasks: list[asyncio.Task[TransferProgress]] = []
     try:
         records: Any = source_records
@@ -1017,6 +1067,7 @@ async def transfer(
     resume: bool = False,
     cursor_field: Optional[str] = None,
     write_mode: str = INSERT,
+    create_table: bool | Mapping[str, Any] = False,
 ) -> TransferResult:
     """Transfer records from a source connector to a destination connector.
 
@@ -1066,7 +1117,8 @@ async def transfer(
     destination:
         Connector whose ``bulk_write`` accepts record mappings.
     source_target:
-        Explicit source target (table, index, or prefix). Defaults to
+        Explicit source target (table, query, index, or prefix). A query with
+        ``ORDER BY`` is needed to resume. Defaults to
         ``source_args[0]`` if not provided.
     destination_target:
         Explicit destination target. Defaults to ``destination_args[0]``.
@@ -1129,6 +1181,11 @@ async def transfer(
         ``"upsert"`` uses ``destination.upsert``, which makes repeated batches
         harmless when the destination has a key. ``destination_kwargs`` are
         passed on, for example ``{"conflict_columns": ["id"]}``.
+    create_table:
+        When True, create the destination table if it does not exist, with
+        :func:`multids.create_table`. Both sides must be tables of PostgreSQL,
+        MySQL or SQL Server. A dict sets its options ``primary_key`` and
+        ``column_types``. Fields added by ``transform`` get no column.
 
     Returns
     -------
@@ -1176,6 +1233,7 @@ async def transfer(
         resume=resume,
         cursor_field=cursor_field,
         write_mode=write_mode,
+        create_table=create_table,
     )
     async with contextlib.aclosing(batches):
         async for snapshot in batches:
@@ -1218,6 +1276,7 @@ async def stream_transfer(
     resume: bool = False,
     cursor_field: Optional[str] = None,
     write_mode: str = INSERT,
+    create_table: bool | Mapping[str, Any] = False,
 ) -> AsyncIterator[TransferProgress]:
     """Stream records from source to destination, yielding progress after each batch.
 
@@ -1264,6 +1323,7 @@ async def stream_transfer(
         resume=resume,
         cursor_field=cursor_field,
         write_mode=write_mode,
+        create_table=create_table,
     )
     async with contextlib.aclosing(batches):
         async for snapshot in batches:

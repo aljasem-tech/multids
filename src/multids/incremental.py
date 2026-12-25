@@ -89,6 +89,7 @@ class _ChangedRecords:
         self._field = cursor_field
         self._since = since
         self._kwargs = dict(source_kwargs)
+        self._quote_char = getattr(source, "_quote_char", None)  # create_table recognizes MySQL by it.
 
     async def discover_schema(self, target: str, /) -> SchemaDescription:
         schema = await _discover_schema(self._source, target) if not _is_query(target) else None
@@ -173,6 +174,7 @@ async def sync_changes(
     progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]] = None,
     cancel_event: Optional[asyncio.Event] = None,
     write_mode: str = UPSERT,
+    create_table: bool | Mapping[str, Any] = False,
 ) -> TransferResult:
     """Copy the records that are new or have changed since the last call.
 
@@ -243,6 +245,7 @@ async def sync_changes(
         resume=False,
         cursor_field=cursor_field,
         write_mode=write_mode,
+        create_table=create_table,
     )
     try:
         async for snapshot in batches:

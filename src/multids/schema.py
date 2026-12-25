@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, Callable, Iterable, Mapping
 
-from .contracts import SchemaDescription
+from .contracts import SchemaDescription, SchemaField
 from .errors import ConnectorOperationError
 
 # ---------------------------------------------------------------------------
@@ -284,6 +284,28 @@ def map_sql_type(data_type: str | None) -> str:
         if dt in typeset:
             return result
     return "string"
+
+
+def describe_column(row: Mapping[str, Any], *, primary_key: bool) -> SchemaField:
+    """Return the field for a row of ``information_schema.columns``."""
+    native = str(row["data_type"])
+    kind = map_sql_type(native)
+    exact = kind == "decimal" and native.lower() not in _FLOAT_TYPES
+    precision = row.get("numeric_precision") if exact or native.lower() == "bit" else None
+    length = row.get("character_maximum_length")
+    if kind == "datetime":
+        precision = row.get("datetime_precision")
+    return SchemaField(
+        name=str(row["column_name"]),
+        type=native,
+        multids_type=kind,
+        nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
+        primary_key=primary_key,
+        length=int(length) if length is not None and int(length) > 0 else None,
+        precision=int(precision) if precision is not None else None,
+        scale=int(row["numeric_scale"]) if exact and row.get("numeric_scale") is not None else None,
+        unsigned="unsigned" in str(row.get("column_type") or "").lower(),
+    )
 
 
 def map_opensearch_type(os_type: str | None) -> str:

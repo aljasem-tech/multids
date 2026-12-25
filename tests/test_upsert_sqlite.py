@@ -150,3 +150,15 @@ async def test_failed_insert_with_mixed_fields_writes_nothing(database, method, 
 
     assert await database.rows() == []
     await _resolve(database.connector.close())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["write_records", "upsert"])
+async def test_columns_with_unusual_names(database, method):
+    await database.execute('CREATE TABLE items (id INTEGER PRIMARY KEY, "unit price" INT, "a:b" TEXT, "größe-%" TEXT)')
+    records = [{"id": 1, "unit price": 5, "a:b": "x", "größe-%": "ü"}, {"id": 2, "unit price": None}]
+
+    await _resolve(getattr(database.connector, method)("items", records))
+
+    assert await database.rows() == [(1, 5, "x", "ü"), (2, None, None, None)]
+    await _resolve(database.connector.close())

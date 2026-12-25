@@ -9,11 +9,15 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Create the destination table:** `create_table()` creates a table with the columns, types and primary key of a table in another database, for PostgreSQL, MySQL and SQL Server. `dry_run=True` returns the statement. `transfer()` and `sync_changes()` do the same with `create_table=True`. An existing table is never changed.
+- `discover_schema()` also reports `length`, `precision`, `scale` and `unsigned` for the columns of SQL databases.
+- `transfer()` accepts the name of a table as `source_target`, not only a query, and sync connectors as destination.
 - `SyncS3Connector.write_stream()` accepts `checkpoint_path` and `resume`, like the other object store connectors, and the constructor accepts `part_size`.
 
 ### Fixed
 
 - MySQL queries with a colon inside a string, a quoted name or a comment, such as `'x :name'`, failed because it was taken for a placeholder.
+- Records could not be written to MySQL columns with names such as `unit price`.
 
 ## [1.8.0] - 2026-12-25
 

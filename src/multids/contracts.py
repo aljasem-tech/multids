@@ -200,6 +200,14 @@ class SchemaField:
     """Whether the field can be null."""
     primary_key: bool = False
     """Whether the field is part of the primary key."""
+    length: int | None = None
+    """Maximum length of text (characters) or binary data (bytes). None if it is unlimited or not known."""
+    precision: int | None = None
+    """Digits of an exact number, bits of a MySQL ``BIT``, or digits of the fraction of a second for times."""
+    scale: int | None = None
+    """Digits after the decimal point of an exact number."""
+    unsigned: bool = False
+    """Whether the field is an unsigned number of MySQL."""
 
 
 @dataclass(frozen=True)

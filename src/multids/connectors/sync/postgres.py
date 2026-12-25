@@ -21,7 +21,7 @@ from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
-from ...schema import dump_json, group_by_columns, map_sql_type, split_table_name
+from ...schema import describe_column, dump_json, group_by_columns, split_table_name
 from ...sql_params import FORMAT, bind_params
 from ...telemetry import Telemetry
 from .._secret import Secret
@@ -562,6 +562,8 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         schema = params.pop("schema", default_schema)
         sql = """
             SELECT c.column_name AS column_name, c.data_type AS data_type, c.is_nullable AS is_nullable,
+                c.character_maximum_length AS character_maximum_length, c.numeric_precision AS numeric_precision,
+                c.numeric_scale AS numeric_scale, c.datetime_precision AS datetime_precision,
                 EXISTS (
                     SELECT 1
                     FROM pg_catalog.pg_index i
@@ -579,14 +581,6 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         """
         fields: list[SchemaField] = []
         for row in self.fetch_rows(sql, (table, schema)):
-            fields.append(
-                SchemaField(
-                    name=str(row["column_name"]),
-                    type=str(row["data_type"]),
-                    multids_type=map_sql_type(str(row["data_type"])),
-                    nullable=str(row.get("is_nullable", "YES")).upper() == "YES",
-                    primary_key=bool(row.get("is_primary_key", False)),
-                )
-            )
+            fields.append(describe_column(row, primary_key=bool(row.get("is_primary_key", False))))
         pk = tuple(f.name for f in fields if f.primary_key)
         return SchemaDescription(target=target, backend=_BACKEND, fields=tuple(fields), primary_key=pk)
