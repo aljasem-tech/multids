@@ -18,7 +18,7 @@
         <link rel="prev" href="../recipes/">
       
       
-        <link rel="next" href="../observability/">
+        <link rel="next" href="../performance/">
       
       
         
@@ -626,6 +626,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#copy-only-what-has-changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy only what has changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#large-writes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -651,6 +673,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1023,6 +1101,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#copy-only-what-has-changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Copy only what has changed
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#large-writes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1171,6 +1271,49 @@ types, writes in batches, and saves its position after each batch.</p>
   PostgreSQL returns Python objects.</li>
 <li>OpenSearch receives decimals as numbers, dates as ISO 8601 text and binary values as Base64 text.</li>
 </ul>
+<h2 id="copy-only-what-has-changed">Copy only what has changed<a class="headerlink" href="#copy-only-what-has-changed" title="Permanent link">&para;</a></h2>
+<p><code>sync_changes</code> copies the records that are new or changed since its last run. Run it as often as you like:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">sync_changes</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">sync_changes</span><span class="p">(</span>
+    <span class="n">mysql</span><span class="p">,</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">cursor_field</span><span class="o">=</span><span class="s2">"created_at"</span><span class="p">,</span>
+    <span class="n">state_path</span><span class="o">=</span><span class="s2">"orders.state.json"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="p">)</span>
+</code></pre></div>
+<p>The first run copies everything. The last value of <code>cursor_field</code> is saved in <code>state_path</code> after each batch, and the next
+run starts there.</p>
+<ul>
+<li><strong>The field must grow with every change</strong>, like <code>updated_at</code> or a version number. Add an index for it.</li>
+<li><strong>Not found:</strong> deleted records, and changes that leave the field as it is or empty.</li>
+<li><strong>Long transactions:</strong> a record gets its time when it is changed but is visible only after the commit. If transactions
+  can overlap a run, pass <code>overlap=timedelta(minutes=10)</code> to copy the last minutes again. Upserts make that harmless.</li>
+<li><strong>The source</strong> is a table or an OpenSearch index. It can also be a query with the placeholder <code>:since</code>, which needs
+  <code>initial</code>: <code>SELECT * FROM orders WHERE created_at &gt;= :since ORDER BY created_at</code>.</li>
+</ul>
+<h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
+<p><code>ParquetSource</code> makes Parquet files in object storage or on disk a source for <code>transfer</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.local</span><span class="w"> </span><span class="kn">import</span> <span class="n">LocalConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.parquet</span><span class="w"> </span><span class="kn">import</span> <span class="n">ParquetSource</span><span class="p">,</span> <span class="n">write_parquet</span>
+
+<span class="n">local</span> <span class="o">=</span> <span class="n">LocalConnector</span><span class="p">()</span>
+<span class="k">await</span> <span class="n">write_parquet</span><span class="p">(</span><span class="n">local</span><span class="p">,</span> <span class="p">[{</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">number</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"name </span><span class="si">{</span><span class="n">number</span><span class="si">}</span><span class="s2">"</span><span class="p">}</span> <span class="k">for</span> <span class="n">number</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">10</span><span class="p">,</span> <span class="mi">20</span><span class="p">)],</span> <span class="s2">"events.parquet"</span><span class="p">)</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+    <span class="n">ParquetSource</span><span class="p">(</span><span class="n">local</span><span class="p">),</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"events.parquet"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"events"</span><span class="p">,</span>
+<span class="p">)</span>
+</code></pre></div>
+<p>For S3, use <code>ParquetSource(s3, "my-bucket")</code>. In the other direction, write a query to a file with
+<code>await write_parquet(s3, postgres.stream_records("SELECT * FROM events"), "my-bucket", "events.parquet")</code>. See
+<a href="../usage/#parquet-files">Usage</a> for the types of the columns.</p>
 <h2 id="large-writes">Large writes<a class="headerlink" href="#large-writes" title="Permanent link">&para;</a></h2>
 <p><code>write_records</code>, <code>bulk_write</code> and <code>bulk_insert</code> read their input in batches, so a generator with millions of records
 does not have to fit in memory. The SQL connectors write all batches of one call in a <strong>single transaction</strong>: a failure
@@ -1181,10 +1324,9 @@ leaves none of them in the table. The connector's <code>timeout</code> applies t
 <p>The helpers propagate exceptions and <code>asyncio.CancelledError</code>; they do not silently retry or swallow a failed
 destination write. A failed stream may leave a partial destination object, while records in batches submitted before the
 failure remain written. Use idempotent destination writes where possible.</p>
-<p>For resumable S3 destinations, pass <code>checkpoint_path</code> and <code>resume</code> through
-<code>destination_kwargs</code> in <code>copy_stream</code>. The S3 connector owns its checkpoint and multipart cleanup behavior; on failure
-without a checkpoint it aborts the incomplete multipart upload, and with a checkpoint it persists state so a retry
-resumes from the last committed part (committed parts are not re-uploaded).</p>
+<p>For uploads to S3, Azure and Google Cloud that can continue, pass <code>checkpoint_path</code> and <code>resume</code> through
+<code>destination_kwargs</code> in <code>copy_stream</code>, and copy the same source again after a failure. Parts that are stored already are
+compared with the source and not sent again. Without a checkpoint, a failed upload to S3 is removed.</p>
 <p>Both <code>copy_stream</code> and <code>copy_records</code> accept an optional <code>checkpoint</code> callback that is invoked with the cumulative
 result after each chunk/batch. Use it to persist a resume offset for your own destination:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.workflows</span><span class="w"> </span><span class="kn">import</span> <span class="n">copy_records</span>

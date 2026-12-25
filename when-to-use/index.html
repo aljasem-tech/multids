@@ -596,6 +596,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -937,8 +993,9 @@ decide whether it fits your task.</p>
 <ul>
 <li><strong>Copying tables between different databases</strong>, for example MySQL to PostgreSQL, with type conversion and resume after
   a failure.</li>
-<li><strong>Loading files into a database or a search index</strong>, for example JSON Lines from S3, Azure or
-  Google Cloud into OpenSearch.</li>
+<li><strong>Loading files into a database or a search index</strong>, for example JSON Lines or Parquet from S3, Azure or Google Cloud
+  into OpenSearch.</li>
+<li><strong>Keeping a copy up to date</strong>, by copying new and changed rows every few minutes.</li>
 <li><strong>Services that use several data sources</strong> and want the same method names, error types, retries and timeouts for all
   of them.</li>
 <li><strong>Scripts and jobs that need no extra infrastructure.</strong> It is a library: there is no server, scheduler or agent.</li>
@@ -985,8 +1042,8 @@ decide whether it fits your task.</p>
 <h2 id="what-to-know-before-you-start">What to know before you start<a class="headerlink" href="#what-to-know-before-you-start" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Tables are not created for you.</strong> The destination table must exist. OpenSearch creates an index on the first write.</li>
-<li><strong>Deleted rows are not noticed.</strong> <code>transfer</code> copies the rows that the source query returns. It does not remove rows
-  from the destination.</li>
+<li><strong>Deleted rows are not noticed.</strong> <code>transfer</code> and <code>sync_changes</code> copy rows. They do not remove rows from the
+  destination.</li>
 <li><strong>SQL is not translated.</strong> Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.</li>
 <li><strong>Redis is a helper, not a destination.</strong> Use it to cache lookups or announce finished work, not to store large tables.</li>

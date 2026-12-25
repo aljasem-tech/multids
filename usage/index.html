@@ -608,6 +608,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#passwords-that-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Passwords that change
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#next-steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -670,6 +692,62 @@
     
   
     Data Workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
   
 
     
@@ -1088,6 +1166,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#passwords-that-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Passwords that change
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#next-steps" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1150,8 +1250,9 @@ self-contained.</p>
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run</span><span class="p">())</span>
 </code></pre></div>
-<p>If the upload is interrupted, rerun with <code>resume=True</code> and the same <code>checkpoint_path</code>. The connector resumes from the
-last committed part instead of restarting from byte 0:</p>
+<p>If the upload is interrupted, call it again with <code>resume=True</code>, the same <code>checkpoint_path</code> and <strong>the whole stream from its
+beginning</strong>. The connector compares it with the parts that are stored already and sends only the missing ones. If the
+content is different, it raises <code>ValueError</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">S3Connector</span>
 
@@ -1262,6 +1363,9 @@ last committed part instead of restarting from byte 0:</p>
 <p>An upload of any size needs only a few parts in memory, and the object appears when it is complete. If an upload fails, an
 existing object keeps its content. If an object is replaced while it is read, the read fails instead of mixing both
 versions.</p>
+<p><strong>Resume</strong> works as for S3, with <code>checkpoint_path</code> and <code>resume=True</code>, also in the sync connectors. Azure and Google keep
+unfinished uploads for one week; after that, the upload starts from the beginning. Keep the checkpoint file of a Google
+upload private: it contains an address with which anyone can continue the upload.</p>
 <p><strong>Credentials</strong></p>
 <table>
 <thead>
@@ -1283,7 +1387,8 @@ versions.</p>
 </table>
 <p><strong>Presigned URLs</strong> need an account key on Azure, and a service account key on Google. An upload to a URL from Azure must
 send the header <code>x-ms-blob-type: BlockBlob</code>.</p>
-<p><strong>Emulators:</strong> use the connection string of Azurite, or set <code>STORAGE_EMULATOR_HOST</code> for <code>fake-gcs-server</code>.</p>
+<p><strong>Emulators:</strong> use the connection string of Azurite, or set <code>STORAGE_EMULATOR_HOST</code> for <code>fake-gcs-server</code>.
+<code>fake-gcs-server</code> cannot resume uploads; Google's <code>storage-testbench</code> can.</p>
 <p>The sync versions are <code>SyncAzureBlobConnector</code> and <code>SyncGCSConnector</code> in <code>multids.connectors.sync</code>.</p>
 <h2 id="redis-values-cached-lookups-and-messages">Redis: values, cached lookups and messages<a class="headerlink" href="#redis-values-cached-lookups-and-messages" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
@@ -1443,6 +1548,129 @@ driver must be installed on the host.</p>
 
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run_query</span><span class="p">())</span>
+</code></pre></div>
+<h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
+<p><code>multids.parquet</code> works with S3, Azure Blob Storage, Google Cloud Storage and local files. Install <code>multids[parquet]</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">datetime</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.local</span><span class="w"> </span><span class="kn">import</span> <span class="n">LocalConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.parquet</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_parquet</span><span class="p">,</span> <span class="n">write_parquet</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="n">local</span> <span class="o">=</span> <span class="n">LocalConnector</span><span class="p">()</span>
+    <span class="n">records</span> <span class="o">=</span> <span class="p">({</span><span class="s2">"id"</span><span class="p">:</span> <span class="n">number</span><span class="p">,</span> <span class="s2">"day"</span><span class="p">:</span> <span class="n">datetime</span><span class="o">.</span><span class="n">date</span><span class="p">(</span><span class="mi">2026</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">)}</span> <span class="k">for</span> <span class="n">number</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">100_000</span><span class="p">))</span>
+    <span class="k">await</span> <span class="n">write_parquet</span><span class="p">(</span><span class="n">local</span><span class="p">,</span> <span class="n">records</span><span class="p">,</span> <span class="s2">"days.parquet"</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">read_parquet</span><span class="p">(</span><span class="n">local</span><span class="p">,</span> <span class="s2">"days.parquet"</span><span class="p">,</span> <span class="n">columns</span><span class="o">=</span><span class="p">[</span><span class="s2">"id"</span><span class="p">]):</span>
+        <span class="k">if</span> <span class="n">row</span><span class="p">[</span><span class="s2">"id"</span><span class="p">]</span> <span class="o">==</span> <span class="mi">99_999</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<p>For object storage, pass the bucket before the key: <code>write_parquet(s3, records, "my-bucket", "days.parquet")</code>.</p>
+<p>The column types come from the first 10,000 records (<code>batch_size</code>). A later record that does not fit raises <code>ValueError</code>
+and nothing is written. That happens, for example, if a column is empty in all of the first records, or has whole numbers
+there and fractions later. Then pass the types as <code>schema</code>, a <code>pyarrow.Schema</code>. Values are never rounded or cut to fit,
+and UUIDs are stored as text. When reading, nanoseconds are cut to microseconds, because Python has no smaller unit.</p>
+<h2 id="passwords-that-change">Passwords that change<a class="headerlink" href="#passwords-that-change" title="Permanent link">&para;</a></h2>
+<p>A connector accepts a provider in place of a password or connection string. It asks the provider for each new connection,
+so a rotated password is used without a restart:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.postgres</span><span class="w"> </span><span class="kn">import</span> <span class="n">PostgreSQLConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.secret_providers</span><span class="w"> </span><span class="kn">import</span> <span class="n">FileSecret</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
+    <span class="n">Path</span><span class="p">(</span><span class="s2">"postgres_url"</span><span class="p">)</span><span class="o">.</span><span class="n">write_text</span><span class="p">(</span><span class="s2">"postgresql://user:pass@localhost:5432/db"</span><span class="p">)</span>
+
+    <span class="k">async</span> <span class="k">with</span> <span class="n">PostgreSQLConnector</span><span class="p">(</span><span class="n">FileSecret</span><span class="p">(</span><span class="s2">"postgres_url"</span><span class="p">))</span> <span class="k">as</span> <span class="n">postgres</span><span class="p">:</span>
+        <span class="k">async</span> <span class="k">for</span> <span class="n">row</span> <span class="ow">in</span> <span class="n">postgres</span><span class="o">.</span><span class="n">fetch_rows</span><span class="p">(</span><span class="s2">"SELECT 1 AS one"</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">row</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Reads</th>
+<th>Cached for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AWSSecret("prod/db")</code></td>
+<td>AWS Secrets Manager; needs <code>multids[s3]</code> or <code>multids[sync]</code></td>
+<td>5 minutes</td>
+</tr>
+<tr>
+<td><code>VaultSecret("prod/db")</code></td>
+<td>The key-value engine (version 2) of HashiCorp Vault or OpenBao</td>
+<td>5 minutes</td>
+</tr>
+<tr>
+<td><code>FileSecret("/run/secrets/db")</code></td>
+<td>A file, such as a mounted secret of Docker or Kubernetes</td>
+<td>10 seconds</td>
+</tr>
+<tr>
+<td><code>EnvironmentSecret("DB_PASSWORD")</code></td>
+<td>An environment variable</td>
+<td>Not cached</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Secrets with several fields:</strong> <code>field="password"</code> returns one of them, and <code>template</code> builds a connection string:
+  <code>AWSSecret("prod/db", template="postgresql://{username}:{password}@{host}:{port}/{dbname}")</code>. Special characters are
+  escaped. A secret that is plain text has the field <code>value</code>.</li>
+<li><strong>Rotation:</strong> when a connection fails, the connector reads the secret again, whatever its age, and tries once more if it
+  has changed. Open connections stay in use, because databases check the password only at the start.</li>
+<li><strong>Your own source:</strong> pass any function without arguments that returns the value. Async connectors accept <code>async</code>
+  functions too.</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Connector</th>
+<th>Parameter</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PostgreSQL, SQL Server</td>
+<td><code>dsn</code></td>
+</tr>
+<tr>
+<td>MySQL</td>
+<td><code>url</code></td>
+</tr>
+<tr>
+<td>Redis</td>
+<td><code>password</code>; put the user name into the URL</td>
+</tr>
+<tr>
+<td>OpenSearch</td>
+<td><code>api_key</code>, or <code>basic_auth</code> as <code>"name:password"</code></td>
+</tr>
+</tbody>
+</table>
+<p>S3, Athena, Azure and Google Cloud use the credential systems of their own libraries, which renew credentials themselves.</p>
+<p>In a configuration file, write the provider as a mapping:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">connectors</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">orders</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgres</span>
+<span class="w">    </span><span class="nt">settings</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">dsn</span><span class="p">:</span>
+<span class="w">        </span><span class="nt">secret</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">vault</span><span class="w">   </span><span class="c1"># or aws, file, environment</span>
+<span class="w">        </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">prod/db</span><span class="w">   </span><span class="c1"># secret_id for aws, name for environment</span>
+<span class="w">        </span><span class="nt">template</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgresql://{username}:{password}@db.example.com/orders</span>
 </code></pre></div>
 <h2 id="next-steps">Next steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
 <ul>

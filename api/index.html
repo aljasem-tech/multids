@@ -516,6 +516,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -758,6 +814,17 @@
     <span class="md-ellipsis">
       
         MSSQLConnector (async)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#connection-pools-and-passwords" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection pools and passwords
       
     </span>
   </a>
@@ -1182,6 +1249,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#connection-pools-and-passwords" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection pools and passwords
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#query-parameters" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1444,7 +1522,7 @@ specific subclass for targeted handling.</p>
     min_multipart_upload_size=5242880,
     enforce_min_part_size=False, spill_to_disk_threshold=33554432,
     max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0,
-    telemetry=None,
+    telemetry=None, pool_config=None,
 )
 </code></pre></div>
 <table>
@@ -1501,14 +1579,14 @@ GCSConnector(
     max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=300.0, telemetry=None,
 )
 </code></pre></div>
-<p>Both have the methods of <code>S3Connector</code>, except that <code>write_stream</code> has no options for resume, checkpoints and progress.
+<p>Both have the methods of <code>S3Connector</code>. <code>write_stream</code> accepts <code>checkpoint_path</code> and <code>resume</code>, but no progress callback.
 <code>bucket</code> is the container on Azure. See <a href="../usage/#azure-blob-storage-and-google-cloud-storage">Usage</a> for credentials.</p>
 <p><code>bulk_write(prefix, records, bucket=...)</code> and <code>upsert(...)</code> store one object per record, named by its <code>key</code> or <code>id</code>, so
 the connectors can be the destination of <code>transfer()</code>. A record without a key raises <code>ValueError</code>.</p>
 <h3 id="redisconnector-async">RedisConnector (async)<a class="headerlink" href="#redisconnector-async" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code>RedisConnector(
     url="redis://localhost:6379/0",
-    *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None,
+    *, password=None, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None, pool_config=None,
 )
 </code></pre></div>
 <table>
@@ -1553,7 +1631,7 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <div class="highlight"><pre><span></span><code>OpenSearchConnector(
     base_url, api_key=None, basic_auth=None,
     timeout=30.0, max_retries=3, backoff_factor=0.5, max_backoff=30.0,
-    telemetry=None,
+    telemetry=None, pool_config=None,
 )
 </code></pre></div>
 <table>
@@ -1599,7 +1677,7 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 </tbody>
 </table>
 <h3 id="sqlconnectorbase-mysqlconnector-async">SQLConnectorBase / MySQLConnector (async)<a class="headerlink" href="#sqlconnectorbase-mysqlconnector-async" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code>MySQLConnector(url, *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None)
+<div class="highlight"><pre><span></span><code>MySQLConnector(url, *, max_retries=3, backoff_factor=0.5, max_backoff=30.0, timeout=30.0, telemetry=None, pool_config=None)
 </code></pre></div>
 <table>
 <thead>
@@ -1632,7 +1710,7 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 </code></pre></div>
 <p>It has the methods of <code>MySQLConnector</code>. <code>bulk_insert</code> and <code>write_records</code> use COPY.</p>
 <h3 id="mssqlconnector-async">MSSQLConnector (async)<a class="headerlink" href="#mssqlconnector-async" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code>MSSQLConnector(dsn_or_url, *, max_retries=3, ..., telemetry=None)
+<div class="highlight"><pre><span></span><code>MSSQLConnector(dsn, ..., max_retries=3, telemetry=None, pool_config=None)
 </code></pre></div>
 <table>
 <thead>
@@ -1644,7 +1722,7 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <tbody>
 <tr>
 <td><code>connect_pool()</code></td>
-<td>Create the ODBC connection pool</td>
+<td>Create the ODBC connection pool; optional</td>
 </tr>
 <tr>
 <td><code>fetch_rows(query, **params)</code></td>
@@ -1665,6 +1743,29 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <tr>
 <td><code>close()</code></td>
 <td>Close the pool</td>
+</tr>
+</tbody>
+</table>
+<h3 id="connection-pools-and-passwords">Connection pools and passwords<a class="headerlink" href="#connection-pools-and-passwords" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pool_config=PoolConfig(...)</code></td>
+<td>Limits of the connection pool; see <a href="../performance/#connections">Performance</a></td>
+</tr>
+<tr>
+<td><code>pool_stats</code></td>
+<td><code>active</code>, <code>idle</code> and <code>max_size</code> of a SQL or OpenSearch connector</td>
+</tr>
+<tr>
+<td><code>multids.secret_providers</code></td>
+<td><code>AWSSecret</code>, <code>VaultSecret</code>, <code>FileSecret</code>, <code>EnvironmentSecret</code>; see <a href="../usage/#passwords-that-change">Passwords that change</a></td>
 </tr>
 </tbody>
 </table>
@@ -1807,6 +1908,10 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 <td>Copy records with type conversion, checkpoints and resume</td>
 </tr>
 <tr>
+<td><code>sync_changes(source, destination, ...)</code></td>
+<td>Copy only new and changed records; import it from <code>multids</code></td>
+</tr>
+<tr>
 <td><code>stream_transfer(source, destination, ...)</code></td>
 <td>Like <code>transfer</code>, but yields the progress after each batch</td>
 </tr>
@@ -1831,6 +1936,29 @@ the connectors can be the destination of <code>transfer()</code>. A record witho
 </tr>
 <tr>
 <td><code>JsonLinesSource(connector, bucket)</code></td>
+<td>Source for <code>transfer()</code>, with the key as <code>source_target</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>multids.parquet</code> does the same for Parquet files, through a temporary file on disk:</p>
+<table>
+<thead>
+<tr>
+<th>Helper</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>read_parquet(connector, bucket, key, columns=None, batch_size=10_000)</code></td>
+<td>Yield each row as a dictionary</td>
+</tr>
+<tr>
+<td><code>write_parquet(connector, records, bucket, key, schema=None, compression="snappy")</code></td>
+<td>Write records as one file; returns their number</td>
+</tr>
+<tr>
+<td><code>ParquetSource(connector, bucket, columns=None)</code></td>
 <td>Source for <code>transfer()</code>, with the key as <code>source_target</code></td>
 </tr>
 </tbody>

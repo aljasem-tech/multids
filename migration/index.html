@@ -516,6 +516,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -686,6 +742,17 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#from-16-to-17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.6 to 1.7
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#from-15-to-16" class="md-nav__link">
@@ -911,6 +978,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-16-to-17" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.6 to 1.7
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-15-to-16" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -999,6 +1077,50 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-16-to-17">From 1.6 to 1.7<a class="headerlink" href="#from-16-to-17" title="Permanent link">&para;</a></h2>
+<p><strong>If you used <code>resume=True</code> for uploads to S3, check those objects.</strong> Earlier versions added the whole stream after the
+parts that were already stored, so the object could contain data twice. Compare its size with the source.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S3 <code>write_stream(resume=True)</code></td>
+<td>Pass the whole stream from its beginning, as the documentation always showed. Other content raises <code>ValueError</code>.</td>
+<td>If you passed only the rest of the stream, pass all of it.</td>
+</tr>
+<tr>
+<td>S3 checkpoint files</td>
+<td>They have a new format. A file from an older version is ignored, and the upload starts again.</td>
+<td>Remove unfinished uploads of older versions, for example with a lifecycle rule.</td>
+</tr>
+<tr>
+<td><code>S3Connector</code></td>
+<td>It keeps its connections open until <code>close()</code>.</td>
+<td>Call <code>close()</code> or use <code>async with</code>. Otherwise Python can warn about unclosed connections.</td>
+</tr>
+<tr>
+<td>Sync PostgreSQL and SQL Server</td>
+<td>They use a pool of up to 10 connections, so threads can share a connector. Session settings, such as <code>SET search_path</code>, apply to one connection only.</td>
+<td>For one connection as before, pass <code>pool_config=PoolConfig(max_size=1)</code>, and do not run statements while you read a stream. Put session settings into the connection string.</td>
+</tr>
+<tr>
+<td>asyncpg</td>
+<td>The async PostgreSQL connector needs version 0.30 or later.</td>
+<td>Update it if you pin an older version.</td>
+</tr>
+<tr>
+<td><code>PoolConfig</code></td>
+<td><code>max_size</code> must be at least 1, and <code>min_size</code> not above <code>max_size</code>. MySQL uses <code>max_overflow</code> and <code>pool_timeout</code>, which were ignored.</td>
+<td>Check your values.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="from-15-to-16">From 1.5 to 1.6<a class="headerlink" href="#from-15-to-16" title="Permanent link">&para;</a></h2>
 <p>No API was removed.</p>
 <table>

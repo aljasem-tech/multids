@@ -514,6 +514,62 @@
   
   
     <li class="md-nav__item">
+      <a href="../performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../observability/" class="md-nav__link">
         
   
@@ -831,10 +887,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#33-s3-multipart" class="md-nav__link">
+  <a href="#33-uploads-in-parts-s3-azure-google-cloud" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.3 S3 multipart
+        3.3 Uploads in parts (S3, Azure, Google Cloud)
       
     </span>
   </a>
@@ -1028,10 +1084,10 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#33-s3-multipart" class="md-nav__link">
+  <a href="#33-uploads-in-parts-s3-azure-google-cloud" class="md-nav__link">
     <span class="md-ellipsis">
       
-        3.3 S3 multipart
+        3.3 Uploads in parts (S3, Azure, Google Cloud)
       
     </span>
   </a>
@@ -1273,11 +1329,12 @@ are required.</p>
 <li><strong>No partial batch</strong>: a batch is either fully submitted or not at all (the writer is called once per batch).</li>
 <li><strong>Checkpoint</strong>: callers needing resume must pass a <code>write_batch</code> that is idempotent or tracks its own offset.</li>
 </ul>
-<h3 id="33-s3-multipart">3.3 S3 multipart<a class="headerlink" href="#33-s3-multipart" title="Permanent link">&para;</a></h3>
+<h3 id="33-uploads-in-parts-s3-azure-google-cloud">3.3 Uploads in parts (S3, Azure, Google Cloud)<a class="headerlink" href="#33-uploads-in-parts-s3-azure-google-cloud" title="Permanent link">&para;</a></h3>
 <ul>
-<li><strong>Cleanup</strong>: on success, the multipart upload is completed and the checkpoint removed. On failure without resume,
-  the incomplete upload is <strong>not</strong> auto-aborted (the caller/S3 lifecycle policy handles it); with <code>resume=True</code>, the
-  upload id is preserved in the checkpoint for continuation.</li>
+<li><strong>No partial object</strong>: the object appears when the upload is complete.</li>
+<li><strong>Without a checkpoint</strong>: a failed upload to S3 is aborted. Azure and Google remove unfinished uploads after a week.</li>
+<li><strong>With a checkpoint</strong>: finished parts stay stored. On resume, each one is compared with the stream by its SHA-256 digest
+  and is not sent again. A different stream raises <code>ValueError</code>.</li>
 </ul>
 <h3 id="34-sql-transactions">3.4 SQL transactions<a class="headerlink" href="#34-sql-transactions" title="Permanent link">&para;</a></h3>
 <ul>
