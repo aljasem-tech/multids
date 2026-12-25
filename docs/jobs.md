@@ -60,7 +60,7 @@ settings are the parameters of the connector:
 |------|----------------|
 | `mysql` | `url`: `mysql+asyncmy://user:password@host:3306/database` |
 | `postgres` | `dsn`: `postgresql://user:password@host:5432/database` |
-| `mssql` | `dsn`: an ODBC connection string, or `host`, `port`, `user`, `password` and `database` |
+| `mssql` | `dsn`: an ODBC connection string, such as `DRIVER={ODBC Driver 18 for SQL Server};SERVER=host,1433;DATABASE=shop;UID=user;PWD=password` |
 | `opensearch` | `base_url`, `basic_auth_username`, `basic_auth_password` or `api_key` |
 | `athena` | `region_name`, `workgroup`, `database`, `output_location` |
 

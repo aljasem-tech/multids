@@ -146,3 +146,15 @@ async def test_a_lost_connection_is_reported_and_replaced():
     connector._pool = Pool()
     assert await connector.fetch_rows("SELECT 1 AS one") == [{"one": 1}]
     assert contexts == []
+
+
+def test_datetimeoffset_is_decoded():
+    import struct
+    from datetime import datetime, timedelta, timezone
+
+    from multids.connectors._mssql_types import read_datetimeoffset
+
+    data = struct.pack("<6hI2h", 2024, 7, 1, 10, 30, 5, 123456700, -3, -30)
+    zone = timezone(-timedelta(hours=3, minutes=30))
+    assert read_datetimeoffset(data) == datetime(2024, 7, 1, 10, 30, 5, 123456, zone)
+    assert read_datetimeoffset(None) is None

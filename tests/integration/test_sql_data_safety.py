@@ -6,7 +6,7 @@ See ``sql_backends.py`` for the connection variables. Every test creates and dro
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, AsyncIterator
 
@@ -245,3 +245,22 @@ async def test_postgres_schema_qualified_table(db: Database):
     await resolve(db.connector.write_records(f"public.{table}", [{"id": 1}]))
 
     assert await db.rows(table) == [{"id": 1}]
+
+
+@pytest.mark.parametrize("method", ["write_records", "upsert", "execute"])
+async def test_times_with_an_offset_keep_their_instant(db: Database, method: str):
+    if db.backend == "mysql":
+        pytest.skip("MySQL has no type with an offset")
+    column = {"postgres": "TIMESTAMPTZ", "mssql": "DATETIMEOFFSET"}[db.backend]
+    table = await db.table(f"id INT PRIMARY KEY, at {column}")
+    at = datetime(2024, 7, 1, 10, 30, 5, 123456, timezone(timedelta(hours=2)))
+
+    if method == "execute":
+        await resolve(db.connector.execute(f"INSERT INTO {table} (id, at) VALUES (1, :at)", at=at))
+        await resolve(db.connector.execute(f"INSERT INTO {table} (id, at) VALUES (2, NULL)"))
+    else:
+        await resolve(getattr(db.connector, method)(table, [{"id": 1, "at": at}, {"id": 2, "at": None}]))
+
+    assert [row["at"] for row in await db.rows(table)] == [at, None]
+    found = await collect(db.connector.fetch_rows(f"SELECT id FROM {table} WHERE at = :at", at=at))
+    assert found == [{"id": 1}]

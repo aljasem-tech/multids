@@ -41,6 +41,7 @@ from ..schema import (
 )
 from ..sql_params import QMARK, bind_params
 from ..telemetry import Telemetry
+from ._mssql_types import after_created
 from ._mssql_upsert import Steps, upsert_steps
 from ._secret import Secret
 
@@ -208,6 +209,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                 maxsize=self._pool_config.max_size if maxsize is None else maxsize,
                 pool_recycle=-1 if self._pool_config.max_lifetime is None else self._pool_config.max_lifetime,
                 loop=self._loop,
+                after_created=after_created,
             )
             self._pool_dsn = dsn
             return pool

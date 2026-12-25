@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import sys
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,8 @@ def _jobs(args: argparse.Namespace) -> int:
 
     # The errors are printed once, at the end. Without a handler, Python would also print each retry.
     logging.getLogger("multids").addHandler(logging.NullHandler())
+    if not sys.warnoptions:
+        warnings.simplefilter("ignore")  # Drivers warn when a job is stopped.
     try:
         file = load_jobs(args.file)
         if args.command == "check":

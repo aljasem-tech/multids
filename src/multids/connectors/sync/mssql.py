@@ -25,6 +25,7 @@ from ...schema import (
 )
 from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
+from .._mssql_types import prepare_connection
 from .._mssql_upsert import Steps, upsert_steps
 from .._secret import Secret
 from ._pool import SyncPool
@@ -140,8 +141,8 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             conn_str = ";".join(parts)
         try:
             if self._secret.dynamic:
-                return self._secret.connect(pyodbc.connect)
-            return pyodbc.connect(conn_str)
+                return prepare_connection(self._secret.connect(pyodbc.connect))
+            return prepare_connection(pyodbc.connect(conn_str))
         except Exception as exc:
             raise map_pyodbc_error(exc, operation="mssql.connect") from exc
 
