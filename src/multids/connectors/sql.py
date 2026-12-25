@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterator, Iterable, Mapping, TypeVar
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping, TypeVar
 
 from ..contracts import (
     BulkWriteResult,
@@ -19,6 +19,7 @@ from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import BatchTimeout, RetryConfig, run_operation
 from ..schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
 from ..telemetry import Telemetry
+from ._secret import Secret
 
 try:
     from sqlalchemy import text
@@ -70,6 +71,14 @@ def _is_mysql_duplicate(exc: Exception) -> bool:
     return bool(args) and args[0] == 1062
 
 
+def connect_to_url(dialect: Any, url: str) -> Any:
+    """Open a driver connection to a SQLAlchemy URL."""
+    from sqlalchemy.engine import make_url
+
+    args, options = dialect.create_connect_args(make_url(url))
+    return dialect.connect(*args, **options)
+
+
 def engine_pool_options(url: Any, config: PoolConfig) -> dict[str, Any]:
     """Return the SQLAlchemy engine options for a pool configuration."""
     from sqlalchemy.engine import make_url
@@ -93,12 +102,15 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
     # Identifier quote character; MySQL overrides this with a backtick.
     _quote_char = '"'
 
+    #: The driver to use when the URL comes from a provider, because it has to be known before the first connection.
+    _driver_url: Any = None
+
     # Class-level default so instances created without __init__ still emit telemetry.
     telemetry: Telemetry = Telemetry()
 
     def __init__(
         self,
-        url: str,
+        url: str | Callable[[], Any],
         *,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -107,7 +119,10 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         telemetry: Telemetry | None = None,
         pool_config: PoolConfig | None = None,
     ):
-        self._url = url
+        self._secret = Secret(url)
+        if self._secret.dynamic and self._driver_url is None:
+            raise ValueError(f"{type(self).__name__} needs _driver_url to accept a function as the URL")
+        self._url = self._driver_url if self._secret.dynamic else url
         # Engine is created lazily so constructing a connector does not import the
         # optional DBAPI driver until the first real operation (see _get_engine).
         self._engine = None
@@ -153,7 +168,24 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
                 future=True,
                 **engine_pool_options(self._url, self._pool_config),
             )
+            if self._secret.dynamic:
+                from sqlalchemy import event
+
+                event.listen(self._engine.sync_engine, "do_connect", self._connect)
         return self._engine
+
+    def _connect(self, dialect: Any, record: Any, args: Any, options: Any) -> Any:
+        """Open a connection of the pool with the current value of the provider."""
+        from sqlalchemy.util import await_only
+
+        value = await_only(self._secret.aget())
+        try:
+            return connect_to_url(dialect, value)
+        except Exception:
+            value = await_only(self._secret.arenew(value))
+            if value is None:
+                raise
+        return connect_to_url(dialect, value)
 
     def _quote_identifier(self, name: str) -> str:
         """Quote a single SQL identifier (never interpolate it raw)."""
@@ -572,3 +604,4 @@ class MySQLConnector(SQLConnectorBase):
     """
 
     _quote_char = "`"
+    _driver_url = "mysql+asyncmy://"

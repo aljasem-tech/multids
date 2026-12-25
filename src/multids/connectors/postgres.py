@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterator, Iterable, Mapping
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping
 
 from ..contracts import (
     BulkWriteResult,
@@ -20,6 +20,7 @@ from ..reliability import BatchTimeout, RetryConfig, run_operation
 from ..schema import dump_json, group_by_columns, map_sql_type, split_table_name
 from ..sql_params import NUMERIC, bind_params
 from ..telemetry import Telemetry
+from ._secret import Secret
 
 try:
     import asyncpg
@@ -101,7 +102,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
 
     def __init__(
         self,
-        dsn: str,
+        dsn: str | Callable[[], Any],
         *,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -111,6 +112,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
+        self._secret = Secret(dsn)
         self._pool: Any = None
         self._pool_config = pool_config or PoolConfig()
         # Waiting for a free connection is part of the operation, which has its own timeout.
@@ -130,6 +132,10 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             upsert=True,
         )
 
+    async def _connect(self, dsn: Any = None, **options: Any) -> Any:
+        """Open a connection of the pool with the current value of the provider."""
+        return await self._secret.aconnect(lambda value: asyncpg.connect(value, **options))
+
     async def _get_pool(self) -> Any:
         """Return the asyncpg pool, creating it (and importing asyncpg) on first use."""
         if self._pool is None:
@@ -137,11 +143,13 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
                 raise ConnectorDependencyError("asyncpg is required; install it with `pip install multids[postgres]`")
             async with self._pool_lock:
                 if self._pool is None:
+                    dynamic = {"connect": self._connect} if self._secret.dynamic else {}
                     self._pool = await asyncpg.create_pool(
-                        self._dsn,
+                        None if dynamic else self._secret.get(),
                         init=_init_connection,
                         min_size=self._pool_config.min_size,
                         max_size=self._pool_config.max_size,
+                        **dynamic,
                     )
         return self._pool
 

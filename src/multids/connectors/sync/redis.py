@@ -24,7 +24,8 @@ from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...schema import dump_json
 from ...telemetry import Telemetry
-from ..redis import _INSTALL_HINT, match_prefix, to_message, ttl_milliseconds
+from .._secret import Secret
+from ..redis import _INSTALL_HINT, match_prefix, to_message, ttl_milliseconds, use_password
 
 _BACKEND = "redis"
 
@@ -105,6 +106,7 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
         self,
         url: str = "redis://localhost:6379/0",
         *,
+        password: str | Callable[[], Any] | None = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
@@ -113,6 +115,7 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
         pool_config: PoolConfig | None = None,
     ):
         self._url = url
+        self._password = None if password is None else Secret(password)
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
         self._pool_config = pool_config
@@ -137,11 +140,14 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
                 "socket_connect_timeout": timeout,
                 "retry": Retry(NoBackoff(), 0),
             }
+            url = self._url
+            if self._password is not None:
+                url, options["credential_provider"] = use_password(url, self._password)
             if self._pool_config is None:
-                self._client = Redis.from_url(self._url, **options)
+                self._client = Redis.from_url(url, **options)
             else:
                 pool = BlockingConnectionPool.from_url(
-                    self._url,
+                    url,
                     max_connections=self._pool_config.max_size,
                     timeout=self._pool_config.pool_timeout,
                     **options,
@@ -149,12 +155,22 @@ class SyncRedisConnector(SyncConnectorContext, SyncConnector):
                 self._client = Redis.from_pool(pool)
         return self._client
 
+    def _renew_password(self) -> bool:
+        secret = self._password
+        return secret is not None and secret.renew(secret.used) is not None
+
     def _call(self, name: str, operation: Callable[[], T], *, retry: bool = True) -> T:
         operation_name = f"{_BACKEND}.{name}"
 
         def run() -> T:
             try:
-                return operation()
+                try:
+                    return operation()
+                except Exception as exc:
+                    # Redis did not run the command yet when it rejects the password.
+                    if type(exc).__name__ != "AuthenticationError" or not self._renew_password():
+                        raise
+                    return operation()
             except ConnectorError:
                 raise
             except Exception as exc:

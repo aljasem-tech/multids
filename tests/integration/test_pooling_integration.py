@@ -68,7 +68,7 @@ async def test_a_connection_closed_by_the_server_is_replaced(backend):
 
             # KILL does not work inside a transaction.
             with closing(pyodbc.connect(os.environ["MULTIDS_MSSQL_DSN"], autocommit=True)) as connection:
-                connection.execute(f"KILL {session}")
+                connection.execute(f"SET IMPLICIT_TRANSACTIONS OFF; WHILE @@TRANCOUNT > 0 ROLLBACK; KILL {session}")
         await asyncio.sleep(0.3)
         assert (await rows(victim, "SELECT 1 AS one"))[0]["one"] == 1
         assert await resolve(victim.ping())

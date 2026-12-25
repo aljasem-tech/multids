@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Incremental sync:** `sync_changes()` copies only the records that are new or changed since the last run.
 - **Parquet:** `multids.parquet` reads and writes Parquet files in S3, Azure Blob Storage, Google Cloud Storage and local directories. `ParquetSource` makes them a source for `transfer()`. Install `multids[parquet]`.
+- **Changing passwords:** the connection string of the SQL connectors, `password` of the Redis connectors, and `api_key` and `basic_auth` of the OpenSearch connectors accept a function or a provider from `multids.secret_providers`: `AWSSecret`, `VaultSecret`, `FileSecret` and `EnvironmentSecret`. A rotated password is used without creating the connector again.
 - **Connection pools:** every connector for SQL databases, S3 and Redis accepts `pool_config`, and the SQL connectors report `pool_stats`. `PoolConfig` has the new setting `max_lifetime`, and configuration files accept `pool_max_size` and related settings.
 
 ### Changed

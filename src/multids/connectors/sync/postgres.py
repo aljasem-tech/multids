@@ -5,7 +5,7 @@ import uuid
 from collections.abc import Mapping as MappingABC
 from datetime import timedelta
 from enum import Enum
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from ...contracts import (
     BulkWriteResult,
@@ -24,6 +24,7 @@ from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import dump_json, group_by_columns, map_sql_type, split_table_name
 from ...sql_params import FORMAT, bind_params
 from ...telemetry import Telemetry
+from .._secret import Secret
 from ._pool import SyncPool
 
 try:
@@ -161,7 +162,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
     def __init__(
         self,
-        dsn: str,
+        dsn: str | Callable[[], Any],
         *,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -172,6 +173,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         if psycopg2 is None:
             raise ConnectorDependencyError("psycopg2 is required; install it with `pip install multids[postgres]`")
         self._dsn = dsn
+        self._secret = Secret(dsn)
         self._pool = SyncPool(self._connect, pool_config or PoolConfig(), is_open=lambda conn: not conn.closed)
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
@@ -188,7 +190,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         )
 
     def _connect(self) -> Any:
-        connection = psycopg2.connect(self._dsn)
+        connection = self._secret.connect(psycopg2.connect)
         connection.autocommit = False
         return connection
 

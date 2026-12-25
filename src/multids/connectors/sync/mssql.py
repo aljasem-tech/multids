@@ -26,6 +26,7 @@ from ...schema import (
 )
 from ...sql_params import QMARK, bind_params
 from ...telemetry import Telemetry
+from .._secret import Secret
 from ._pool import SyncPool
 
 try:
@@ -56,7 +57,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
 
     def __init__(
         self,
-        dsn: Optional[str] = None,
+        dsn: str | Callable[[], Any] | None = None,
         user: Optional[str] = None,
         password: Optional[str] = None,
         host: Optional[str] = None,
@@ -69,6 +70,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
+        self._secret = Secret(dsn)
         self._user = user
         self._password = password
         self._host = host
@@ -118,6 +120,8 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             # Assume user knows what they are doing or DSN is provided.
             conn_str = ";".join(parts)
         try:
+            if self._secret.dynamic:
+                return self._secret.connect(pyodbc.connect)
             return pyodbc.connect(conn_str)
         except Exception as exc:
             raise map_pyodbc_error(exc, operation="mssql.connect") from exc

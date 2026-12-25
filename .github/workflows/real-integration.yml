@@ -116,7 +116,7 @@ jobs:
           asyncio.run(main())
           PY
       - name: Run MySQL integration tests
-        run: pytest tests/integration/test_mysql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -vv
+        run: pytest tests/integration/test_mysql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py tests/integration/test_rotation_integration.py -m real_integration -vv
 
   mssql:
     name: SQL Server (${{ matrix.python-version }})
@@ -160,7 +160,7 @@ jobs:
           pip install -e .[sqlserver]
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Run SQL Server integration tests
-        run: pytest tests/integration/test_mssql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -q
+        run: pytest tests/integration/test_mssql_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py tests/integration/test_rotation_integration.py -m real_integration -q
 
   opensearch:
     name: OpenSearch (${{ matrix.python-version }})
@@ -219,31 +219,43 @@ jobs:
       STORAGE_EMULATOR_HOST: http://127.0.0.1:4443
       GOOGLE_CLOUD_PROJECT: test
       MULTIDS_REDIS_URL: redis://127.0.0.1:6379/0
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: multids-it
+      MULTIDS_SECRETS_MANAGER_TEST: "1"
+      AWS_ENDPOINT_URL: http://127.0.0.1:5000
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_DEFAULT_REGION: us-east-1
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Start Azurite, fake-gcs-server and Redis
+      - name: Start Azurite, fake-gcs-server, Redis, Vault and an AWS emulator
         run: |
           docker run -d --name azurite -p 10000:10000 mcr.microsoft.com/azure-storage/azurite \
             azurite-blob --blobHost 0.0.0.0 --skipApiVersionCheck
           docker run -d --name gcs -p 4443:4443 fsouza/fake-gcs-server \
             -scheme http -port 4443 -public-host 127.0.0.1:4443 -external-url http://127.0.0.1:4443
           docker run -d --name redis -p 6379:6379 redis:7
+          docker run -d --name vault -p 8200:8200 --cap-add IPC_LOCK \
+            -e VAULT_DEV_ROOT_TOKEN_ID=multids-it hashicorp/vault
+          docker run -d --name moto -p 5000:5000 motoserver/moto
           for i in $(seq 1 60); do
             if curl -s http://127.0.0.1:10000/ >/dev/null 2>&1 \
               && curl -fsS http://127.0.0.1:4443/storage/v1/b?project=test >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:8200/v1/sys/health >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:5000/moto-api/ >/dev/null 2>&1 \
               && docker exec redis redis-cli ping >/dev/null 2>&1; then
               echo "Services ready"; exit 0
             fi
             sleep 2
           done
-          docker logs azurite; docker logs gcs; docker logs redis; exit 1
+          docker logs azurite; docker logs gcs; docker logs redis; docker logs vault; docker logs moto; exit 1
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          pip install -e .[azure,gcs,redis,local,parquet]
+          pip install -e .[azure,gcs,redis,local,parquet] boto3
           pip install pytest "pytest-asyncio==0.23.8"
       - name: Create Azure container and Google bucket
         run: |
@@ -256,7 +268,7 @@ jobs:
           storage.Client().create_bucket("multids-it")
           PY
       - name: Run Azure, Google Cloud and Redis integration tests
-        run: pytest tests/integration/test_object_stores_integration.py tests/integration/test_redis_integration.py tests/integration/test_parquet_integration.py -m real_integration -q -rs
+        run: pytest tests/integration/test_object_stores_integration.py tests/integration/test_redis_integration.py tests/integration/test_parquet_integration.py tests/integration/test_rotation_integration.py -m real_integration -q -rs
 
   athena:
     name: Athena (opt-in)
@@ -320,7 +332,7 @@ jobs:
         env:
           MULTIDS_POSTGRES_URL: postgresql://multids:multids@localhost:5432/multids_test
         run: |
-          pytest tests/integration/test_postgres_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py -m real_integration -q
+          pytest tests/integration/test_postgres_integration.py tests/integration/test_upsert_integration.py tests/integration/test_sql_data_safety.py tests/integration/test_sql_consistency.py tests/integration/test_pooling_integration.py tests/integration/test_rotation_integration.py -m real_integration -q
 
   cross-database:
     name: Transfers between databases

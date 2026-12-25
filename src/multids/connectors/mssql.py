@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import (
     Any,
     AsyncIterable,
@@ -42,6 +42,7 @@ from ..schema import (
 )
 from ..sql_params import QMARK, bind_params
 from ..telemetry import Telemetry
+from ._secret import Secret
 
 _BACKEND = "mssql"
 
@@ -95,7 +96,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
     def __init__(
         self,
-        dsn: Optional[str] = None,
+        dsn: str | Callable[[], Any] | None = None,
         user: Optional[str] = None,
         password: Optional[str] = None,
         host: Optional[str] = None,
@@ -110,6 +111,9 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         pool_config: PoolConfig | None = None,
     ):
         self._dsn = dsn
+        self._secret = Secret(dsn)
+        self._pool_dsn: Any = None
+        self._closing: set[asyncio.Future] = set()
         self._user = user
         self._password = password
         self._host = host
@@ -162,14 +166,19 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                 parts.append(f"PWD={self._password}")
             conn_str = ";".join(parts)
 
-        async def run() -> Any:
-            return await self._aioodbc.create_pool(
-                dsn=conn_str,
+        async def open_pool(dsn: Any) -> Any:
+            pool = await self._aioodbc.create_pool(
+                dsn=dsn,
                 minsize=self._pool_config.min_size if minsize is None else minsize,
                 maxsize=self._pool_config.max_size if maxsize is None else maxsize,
                 pool_recycle=-1 if self._pool_config.max_lifetime is None else self._pool_config.max_lifetime,
                 loop=self._loop,
             )
+            self._pool_dsn = dsn
+            return pool
+
+        async def run() -> Any:
+            return await (self._secret.aconnect(open_pool) if self._secret.dynamic else open_pool(conn_str))
 
         pool = await run_operation(
             run,
@@ -195,6 +204,30 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             async with self._pool_lock:
                 if self._pool is None:
                     await self.connect_pool()
+        if self._secret.dynamic and await self._secret.aget() != self._pool_dsn:
+            async with self._pool_lock:
+                if self._pool is not None and await self._secret.aget() != self._pool_dsn:
+                    old = self._pool
+                    await self.connect_pool()
+                    # Operations that still run keep their connections until they finish.
+                    old.close()
+                    task = asyncio.ensure_future(old.wait_closed())
+                    self._closing.add(task)
+                    task.add_done_callback(self._closing.discard)
+
+    @asynccontextmanager
+    async def _acquire(self) -> AsyncIterator[Any]:
+        """Lend a connection. When none can be opened and the provider has another value, use that."""
+        await self._ensure_pool()
+        async with AsyncExitStack() as stack:
+            try:
+                conn = await stack.enter_async_context(self._pool.acquire())
+            except Exception:
+                if await self._secret.arenew(self._pool_dsn) is None:
+                    raise
+                await self._ensure_pool()
+                conn = await stack.enter_async_context(self._pool.acquire())
+            yield conn
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -206,7 +239,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         """Check connection by running a simple query."""
         try:
             await self._ensure_pool()
-            async with self._pool.acquire() as conn:
+            async with self._acquire() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("SELECT 1")
             return True
@@ -221,7 +254,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
         async def run() -> WriteResult:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._acquire() as conn:
                     async with conn.cursor() as cur:
                         await cur.execute(*bound)
                         rowcount = getattr(cur, "rowcount", -1)
@@ -260,7 +293,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
         async def run() -> List[Dict[str, Any]]:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._acquire() as conn:
                     async with conn.cursor() as cur:
                         await cur.execute(*bound)
                         cols = [c[0] for c in cur.description]
@@ -294,7 +327,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         async def start() -> tuple[AsyncExitStack, Any]:
             try:
                 async with AsyncExitStack() as stack:
-                    conn = await stack.enter_async_context(self._pool.acquire())
+                    conn = await stack.enter_async_context(self._acquire())
                     cur = await stack.enter_async_context(conn.cursor())
                     await cur.execute(*bound)
                     return stack.pop_all(), cur
@@ -375,7 +408,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             written = 0
             async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
                 try:
-                    async with self._pool.acquire() as conn:
+                    async with self._acquire() as conn:
                         async with conn.cursor() as cur:
                             to_param = _enable_fast_executemany(cur)
                             async for batch in timeout.batches(records, batch_size):
@@ -491,7 +524,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             nonlocal written
             await self._ensure_pool()
             try:
-                async with self._pool.acquire() as conn:
+                async with self._acquire() as conn:
                     async with conn.cursor() as cur:
                         for cols, rows in groups:
                             key_cols = conflict_columns or cols

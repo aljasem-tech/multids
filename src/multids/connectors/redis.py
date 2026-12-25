@@ -6,6 +6,7 @@ import asyncio
 import json
 from functools import partial
 from typing import Any, AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Mapping, Optional, TypeVar
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from ..batches import aiter_batches
 from ..contracts import (
@@ -25,6 +26,7 @@ from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..schema import dump_json
 from ..telemetry import Telemetry
+from ._secret import Secret
 
 _BACKEND = "redis"
 _INSTALL_HINT = "redis is required; install it with `pip install multids[redis]`"
@@ -50,6 +52,27 @@ def match_prefix(prefix: str) -> str:
 def to_message(raw: Mapping[str, Any]) -> RedisMessage:
     channel, data = raw["channel"], raw["data"]
     return RedisMessage(channel=channel.decode("utf-8") if isinstance(channel, bytes) else channel, data=data)
+
+
+def use_password(url: str, password: Secret) -> tuple[str, Any]:
+    """Return the URL without its user, and the object that gives redis-py the user and the current password."""
+    from redis.credentials import CredentialProvider
+
+    parts = urlsplit(url)
+    user = unquote(parts.username or "")
+
+    class Password(CredentialProvider):
+        def _pair(self, value: Any) -> Any:
+            password.used = value
+            return (user, value) if user else (value,)
+
+        def get_credentials(self) -> Any:
+            return self._pair(password.get())
+
+        async def get_credentials_async(self) -> Any:
+            return self._pair(await password.aget())
+
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])), Password()
 
 
 class RedisSubscription:
@@ -128,6 +151,7 @@ class RedisConnector(AsyncConnectorContext, Connector):
         self,
         url: str = "redis://localhost:6379/0",
         *,
+        password: str | Callable[[], Any] | None = None,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
         max_backoff: float = 30.0,
@@ -136,6 +160,7 @@ class RedisConnector(AsyncConnectorContext, Connector):
         pool_config: PoolConfig | None = None,
     ):
         self._url = url
+        self._password = None if password is None else Secret(password)
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
         self._pool_config = pool_config
@@ -160,11 +185,14 @@ class RedisConnector(AsyncConnectorContext, Connector):
                 "socket_connect_timeout": timeout,
                 "retry": Retry(NoBackoff(), 0),
             }
+            url = self._url
+            if self._password is not None:
+                url, options["credential_provider"] = use_password(url, self._password)
             if self._pool_config is None:
-                self._client = Redis.from_url(self._url, **options)
+                self._client = Redis.from_url(url, **options)
             else:
                 pool = BlockingConnectionPool.from_url(
-                    self._url,
+                    url,
                     max_connections=self._pool_config.max_size,
                     timeout=self._pool_config.pool_timeout,
                     **options,
@@ -172,12 +200,22 @@ class RedisConnector(AsyncConnectorContext, Connector):
                 self._client = Redis.from_pool(pool)
         return self._client
 
+    async def _renew_password(self) -> bool:
+        secret = self._password
+        return secret is not None and await secret.arenew(secret.used) is not None
+
     async def _call(self, name: str, operation: Callable[[], Awaitable[T]], *, retry: bool = True) -> T:
         operation_name = f"{_BACKEND}.{name}"
 
         async def run() -> T:
             try:
-                return await operation()
+                try:
+                    return await operation()
+                except Exception as exc:
+                    # Redis did not run the command yet when it rejects the password.
+                    if type(exc).__name__ != "AuthenticationError" or not await self._renew_password():
+                        raise
+                    return await operation()
             except (ConnectorError, asyncio.CancelledError):
                 raise
             except Exception as exc:

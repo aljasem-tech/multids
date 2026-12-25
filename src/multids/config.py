@@ -34,6 +34,7 @@ from .connectors.sync.postgres import SyncPostgreSQLConnector
 from .connectors.sync.redis import SyncRedisConnector
 from .connectors.sync.s3 import SyncS3Connector
 from .contracts import PoolConfig
+from .secret_providers import AWSSecret, EnvironmentSecret, FileSecret, SecretProvider, VaultSecret
 
 _ENV_SUB = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::([^}]*))?\}")
 
@@ -243,6 +244,7 @@ class RedisConnectorSettings(BaseModel):
     """Settings for :class:`~multids.connectors.redis.RedisConnector`."""
 
     url: str = "redis://localhost:6379/0"
+    password: Optional[str] = None
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
@@ -255,6 +257,7 @@ class SyncRedisConnectorSettings(BaseModel):
     """Settings for :class:`~multids.connectors.sync.redis.SyncRedisConnector`."""
 
     url: str = "redis://localhost:6379/0"
+    password: Optional[str] = None
     max_retries: int = 3
     backoff_factor: float = 0.5
     max_backoff: float = 30.0
@@ -333,8 +336,44 @@ def _normalize_settings(
     if entry is None:
         raise ValueError(f"unknown connector type: {connector_type!r}")
     _connector_cls, settings_cls = entry
-    validated = settings_cls(**settings)
-    return validated.model_dump()
+    for name, value in settings.items():
+        if _is_secret(value) and name not in _SECRET_SETTINGS:
+            raise ValueError(f"{name!r} does not accept a secret provider; use it for {', '.join(_SECRET_SETTINGS)}")
+    # Validate the other settings with a placeholder, because a provider reads its value later.
+    providers = {name: _secret_provider(value) for name, value in settings.items() if _is_secret(value)}
+    placeholders = {name: ("", "") if name == "basic_auth" else "" for name in providers}
+    validated = settings_cls(**{**settings, **placeholders})
+    return {**validated.model_dump(), **providers}
+
+
+_SECRET_PROVIDERS: dict[str, tuple[Callable[..., SecretProvider], str]] = {
+    "environment": (EnvironmentSecret, "name"),
+    "file": (FileSecret, "path"),
+    "aws": (AWSSecret, "secret_id"),
+    "vault": (VaultSecret, "path"),
+}
+
+#: The settings that accept a provider.
+_SECRET_SETTINGS = ("dsn", "password", "api_key", "basic_auth")
+
+
+def _is_secret(value: Any) -> bool:
+    return isinstance(value, dict) and "secret" in value
+
+
+def _secret_provider(value: dict[str, Any]) -> SecretProvider:
+    """Create a provider from a setting such as ``{secret: vault, path: prod/db, template: ...}``."""
+    options = dict(value)
+    kind = options.pop("secret")
+    if kind not in _SECRET_PROVIDERS:
+        raise ValueError(f"unknown secret provider {kind!r}; use one of {', '.join(_SECRET_PROVIDERS)}")
+    cls, name = _SECRET_PROVIDERS[kind]
+    if name not in options:
+        raise ValueError(f"the secret provider {kind!r} needs {name!r}")
+    try:
+        return cls(options.pop(name), **options)
+    except TypeError as exc:
+        raise ValueError(f"invalid option for the secret provider {kind!r}: {exc}") from exc
 
 
 def _instantiate_connector(connector_type: str, settings: dict[str, Any]) -> Any:

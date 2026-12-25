@@ -1,4 +1,4 @@
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping
 
 try:
     from sqlalchemy import create_engine, text
@@ -24,7 +24,8 @@ from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
 from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_params
 from ...telemetry import Telemetry
-from ..sql import engine_pool_options
+from .._secret import Secret
+from ..sql import connect_to_url, engine_pool_options
 
 _BACKEND = "sql"
 
@@ -63,11 +64,14 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     # Identifier quote character; MySQL overrides this with a backtick.
     _quote_char = '"'
 
+    #: The driver to use when the URL comes from a provider, because it has to be known before the first connection.
+    _driver_url: Any = None
+
     telemetry: Telemetry = Telemetry()
 
     def __init__(
         self,
-        url: str,
+        url: str | Callable[[], Any],
         *,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -77,7 +81,10 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     ):
         if create_engine is None:
             raise ConnectorDependencyError("SQLAlchemy is required; install it with `pip install multids[sync]`")
-        self._url = url
+        self._secret = Secret(url)
+        if self._secret.dynamic and self._driver_url is None:
+            raise ValueError(f"{type(self).__name__} needs _driver_url to accept a function as the URL")
+        self._url = self._driver_url if self._secret.dynamic else url
         # Engine is created lazily so constructing a connector does not import the
         # optional DBAPI driver until the first real operation (see _get_engine).
         self._engine: Engine | None = None
@@ -118,7 +125,15 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                 future=True,
                 **engine_pool_options(self._url, self._pool_config),
             )
+            if self._secret.dynamic:
+                from sqlalchemy import event
+
+                event.listen(self._engine, "do_connect", self._connect)
         return self._engine
+
+    def _connect(self, dialect: Any, record: Any, args: Any, options: Any) -> Any:
+        """Open a connection of the pool with the current value of the provider."""
+        return self._secret.connect(lambda url: connect_to_url(dialect, url))
 
     def _quote_identifier(self, name: str) -> str:
         """Quote a single SQL identifier (never interpolate it raw)."""
@@ -501,3 +516,4 @@ class SyncMySQLConnector(SyncSQLConnectorBase):
     """
 
     _quote_char = "`"
+    _driver_url = "mysql+pymysql://"

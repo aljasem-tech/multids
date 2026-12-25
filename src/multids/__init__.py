@@ -14,6 +14,7 @@ __all__ = [
     "plugins",
     "reliability",
     "schema",
+    "secret_providers",
     "telemetry",
     "workflows",
     "transfer",

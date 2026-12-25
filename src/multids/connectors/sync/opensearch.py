@@ -18,7 +18,13 @@ from ...contracts import (
     WriteResult,
     check_conflict_resolution,
 )
-from ...errors import ConnectorConnectionError, ConnectorDataError, ConnectorDependencyError, ConnectorOperationError
+from ...errors import (
+    ConnectorConnectionError,
+    ConnectorDataError,
+    ConnectorDependencyError,
+    ConnectorError,
+    ConnectorOperationError,
+)
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
 from ...schema import (
@@ -31,6 +37,7 @@ from ...schema import (
     split_document_id,
 )
 from ...telemetry import Telemetry
+from .._secret import Secret, with_api_key, with_basic_auth
 
 logger = logging.getLogger("multids.connectors.opensearch")
 
@@ -55,12 +62,13 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
     """
 
     telemetry: Telemetry = Telemetry()
+    _secret = Secret(None)
 
     def __init__(
         self,
         base_url: str,
-        api_key: Optional[str] = None,
-        basic_auth: Optional[tuple[str, str]] = None,
+        api_key: str | Callable[[], Any] | None = None,
+        basic_auth: tuple[str, str] | Callable[[], Any] | None = None,
         timeout: float = 30.0,
         max_retries: int = 3,
         backoff_factor: float = 0.5,
@@ -86,8 +94,11 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
         except Exception:
             self._httpx = None
             self._client = None
-        self._api_key = api_key
-        self._basic_auth = basic_auth
+        # A value from a provider is added to each request instead.
+        self._api_key = None if callable(api_key) else api_key
+        self._basic_auth = None if callable(basic_auth) else basic_auth
+        self._secret = Secret(api_key if callable(api_key) else basic_auth)
+        self._add_secret = with_api_key if callable(api_key) else with_basic_auth
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff)
         self.telemetry = telemetry or Telemetry()
         self._pool_config = pool_config or PoolConfig()
@@ -177,6 +188,18 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
             "httpx-like client required; client must provide either .request(...) or " "method-specific helpers"
         )
 
+    def _send(self, method: str, path: str, kwargs: Dict[str, Any]) -> Any:
+        """Send a request. When the value of a provider is rejected and it has another one, use that."""
+        if not self._secret.dynamic:
+            return self._call_client(method, path, **kwargs)
+        value = self._secret.get()
+        response = self._call_client(method, path, **self._add_secret(kwargs, value))
+        if response.status_code == 401:
+            value = self._secret.renew(value)
+            if value is not None:
+                response = self._call_client(method, path, **self._add_secret(kwargs, value))
+        return response
+
     def _request(self, method: str, path: str, **kwargs):
         """
         Internal request with simple retry/backoff for transient errors.
@@ -186,11 +209,11 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
 
         def send():
             try:
-                resp = self._call_client(method, path, **kwargs)
+                resp = self._send(method, path, kwargs)
                 if 500 <= resp.status_code < 600:
                     resp.raise_for_status()
                 return resp
-            except ConnectorDependencyError:
+            except ConnectorError:
                 raise
             except Exception as exc:
                 raise ConnectorConnectionError(f"OpenSearch {method} {path} failed") from exc
