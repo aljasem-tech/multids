@@ -25,12 +25,14 @@ __all__ = [
     "is_model_type",
     "TypedRecordReader",
     "TypedRecordWriter",
+    "sync_changes",
     "BaseModel",
     "ValidationError",
 ]
 __version__ = "1.6.0"
 
 from . import interfaces  # re-exported for convenience
+from .incremental import sync_changes  # noqa: F401
 from .models import (  # noqa: F401
     BaseModel,
     TypedRecordReader,

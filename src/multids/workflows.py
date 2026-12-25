@@ -905,8 +905,6 @@ async def _run_transfer(  # noqa: C901
         raise ValueError("batch_size must be greater than zero")
     if validation_mode not in (STRICT, PERMISSIVE):
         raise ValueError(f"invalid validation_mode: {validation_mode!r}; use 'strict' or 'permissive'")
-    if cursor_field is not None and checkpoint_path is None:
-        raise ValueError("cursor_field requires checkpoint_path")
     write_batch = _batch_writer(destination, write_mode)
 
     src_target, dst_target = _resolve_transfer_targets(
@@ -1150,6 +1148,8 @@ async def transfer(
     asyncio.CancelledError
         If ``cancel_event`` is set during the transfer.
     """
+    if cursor_field is not None and checkpoint_path is None:
+        raise ValueError("cursor_field requires checkpoint_path")
     counters = _new_counters()
     batches = _run_transfer(
         source,
@@ -1236,6 +1236,8 @@ async def stream_transfer(
     TransferProgress
         Progress snapshot after each batch is written.
     """
+    if cursor_field is not None and checkpoint_path is None:
+        raise ValueError("cursor_field requires checkpoint_path")
     counters = _new_counters()
     batches = _run_transfer(
         source,
