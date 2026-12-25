@@ -1435,6 +1435,14 @@ specific subclass for targeted handling.</p>
 <td><code>delete_object(bucket, key)</code></td>
 <td>Delete an object</td>
 </tr>
+<tr>
+<td><code>delete_objects(bucket, keys)</code></td>
+<td>Delete many objects; reports refused keys</td>
+</tr>
+<tr>
+<td><code>generate_presigned_url(bucket, key, expiration=3600, method="GET")</code></td>
+<td>Temporary URL for a download or upload (<code>PUT</code>)</td>
+</tr>
 </tbody>
 </table>
 <h3 id="opensearchconnector-async">OpenSearchConnector (async)<a class="headerlink" href="#opensearchconnector-async" title="Permanent link">&para;</a></h3>
@@ -1466,7 +1474,23 @@ specific subclass for targeted handling.</p>
 </tr>
 <tr>
 <td><code>scroll(index, query, scroll="1m")</code></td>
-<td>Async-iterate over large result sets</td>
+<td>Async-iterate over a fixed snapshot of the results</td>
+</tr>
+<tr>
+<td><code>search_after(index, query, sort, after=None, page_size=1000)</code></td>
+<td>Async-iterate in sorted order; can stop and continue later</td>
+</tr>
+<tr>
+<td><code>upsert(index, docs)</code></td>
+<td>Insert or replace documents by id</td>
+</tr>
+<tr>
+<td><code>delete(index, id)</code> / <code>bulk_delete(index, ids)</code></td>
+<td>Delete one or many documents by id</td>
+</tr>
+<tr>
+<td><code>index_exists(index)</code>, <code>create_index(index, ...)</code>, <code>delete_index(index)</code></td>
+<td>Manage indices</td>
 </tr>
 </tbody>
 </table>

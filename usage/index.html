@@ -533,6 +533,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="OpenSearch: streaming search results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-in-sorted-order-and-continue-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read in sorted order and continue later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -974,6 +991,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="OpenSearch: streaming search results">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#read-in-sorted-order-and-continue-later" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read in sorted order and continue later
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1116,6 +1150,21 @@ last committed part instead of restarting from byte 0:</p>
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">run</span><span class="p">())</span>
 </code></pre></div>
+<p>Delete many objects at once with <code>delete_objects</code>. It takes any iterable of keys, including the result of <code>list_keys</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">S3Connector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">clean_up</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">S3Connector</span><span class="p">()</span> <span class="k">as</span> <span class="n">s3</span><span class="p">:</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">s3</span><span class="o">.</span><span class="n">delete_objects</span><span class="p">(</span><span class="s2">"my-bucket"</span><span class="p">,</span> <span class="n">s3</span><span class="o">.</span><span class="n">list_keys</span><span class="p">(</span><span class="s2">"my-bucket"</span><span class="p">,</span> <span class="n">prefix</span><span class="o">=</span><span class="s2">"exports/tmp/"</span><span class="p">))</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Deleted </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">items_written</span><span class="si">}</span><span class="s2"> objects"</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">failure</span> <span class="ow">in</span> <span class="n">result</span><span class="o">.</span><span class="n">failed_items</span><span class="p">:</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">failure</span><span class="p">[</span><span class="s2">"key"</span><span class="p">],</span> <span class="n">failure</span><span class="p">[</span><span class="s2">"code"</span><span class="p">])</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">clean_up</span><span class="p">())</span>
+</code></pre></div>
 <h2 id="s3-sync-usage">S3: sync usage<a class="headerlink" href="#s3-sync-usage" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.sync.s3</span><span class="w"> </span><span class="kn">import</span> <span class="n">SyncS3Connector</span>
 
@@ -1149,6 +1198,33 @@ last committed part instead of restarting from byte 0:</p>
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">stream_search</span><span class="p">())</span>
 </code></pre></div>
+<h3 id="read-in-sorted-order-and-continue-later">Read in sorted order and continue later<a class="headerlink" href="#read-in-sorted-order-and-continue-later" title="Permanent link">&para;</a></h3>
+<p><code>scroll()</code> reads a fixed snapshot, but keeps it open on the server and must continue within a minute. <code>search_after()</code>
+keeps nothing open, so the reader can be slow, or stop and continue later from the <code>sort</code> value of the last hit:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
+
+
+<span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">read_sorted</span><span class="p">():</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="n">OpenSearchConnector</span><span class="p">(</span><span class="s2">"http://localhost:9200"</span><span class="p">)</span> <span class="k">as</span> <span class="n">oc</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="k">await</span> <span class="n">oc</span><span class="o">.</span><span class="n">index_exists</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">):</span>
+            <span class="k">return</span>
+        <span class="k">await</span> <span class="n">oc</span><span class="o">.</span><span class="n">upsert</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">,</span> <span class="p">[{</span><span class="s2">"id"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"a"</span><span class="p">},</span> <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="mi">2</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"b"</span><span class="p">},</span> <span class="p">{</span><span class="s2">"id"</span><span class="p">:</span> <span class="mi">3</span><span class="p">,</span> <span class="s2">"name"</span><span class="p">:</span> <span class="s2">"c"</span><span class="p">}])</span>
+
+        <span class="n">query</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"query"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"exists"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"field"</span><span class="p">:</span> <span class="s2">"id"</span><span class="p">}}}</span>
+        <span class="n">position</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">async</span> <span class="k">for</span> <span class="n">hit</span> <span class="ow">in</span> <span class="n">oc</span><span class="o">.</span><span class="n">search_after</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">,</span> <span class="n">query</span><span class="p">,</span> <span class="n">sort</span><span class="o">=</span><span class="p">[</span><span class="s2">"id"</span><span class="p">],</span> <span class="n">after</span><span class="o">=</span><span class="n">position</span><span class="p">):</span>
+            <span class="nb">print</span><span class="p">(</span><span class="n">hit</span><span class="p">[</span><span class="s2">"_source"</span><span class="p">])</span>
+            <span class="n">position</span> <span class="o">=</span> <span class="n">hit</span><span class="p">[</span><span class="s2">"sort"</span><span class="p">]</span>  <span class="c1"># save this to continue later</span>
+
+        <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">oc</span><span class="o">.</span><span class="n">bulk_delete</span><span class="p">(</span><span class="s2">"my-index"</span><span class="p">,</span> <span class="p">[</span><span class="s2">"1"</span><span class="p">,</span> <span class="s2">"2"</span><span class="p">])</span>
+        <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Deleted </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">items_written</span><span class="si">}</span><span class="s2"> documents"</span><span class="p">)</span>
+
+
+<span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">read_sorted</span><span class="p">())</span>
+</code></pre></div>
+<p>The sort must be unique for every document, for example <code>["created_at", "id"]</code>. Otherwise documents would be skipped, so
+<code>search_after</code> raises <code>ValueError</code> instead.</p>
 <p>OpenSearch uses exponential backoff by default. Tune it with <code>max_retries</code>, <code>backoff_factor</code>, and <code>max_backoff</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.opensearch</span><span class="w"> </span><span class="kn">import</span> <span class="n">OpenSearchConnector</span>
 
