@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-25
+
 ### Added
 
 - **Create the destination table:** `create_table()` creates a table with the columns, types and primary key of a table in another database, for PostgreSQL, MySQL and SQL Server. `dry_run=True` returns the statement. `transfer()` and `sync_changes()` do the same with `create_table=True`. An existing table is never changed.
