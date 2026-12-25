@@ -7,6 +7,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-25
+
 ### Added
 
 - **Resume without duplicates:** `transfer()` and `stream_transfer()` accept `write_mode="upsert"`. A batch that was committed just before a crash is then written again harmlessly on resume.

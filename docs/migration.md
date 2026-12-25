@@ -3,7 +3,7 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
-## From 1.3 to the next release
+## From 1.3 to 1.4
 
 No API was removed. Check these points:
 
