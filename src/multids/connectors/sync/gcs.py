@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any, Iterator, Optional
 
 from ...contracts import ObjectPage
 from ...telemetry import Telemetry
-from .._gcs_client import GCSClient, PartReader
+from .._gcs_client import GCSClient, PartReader, SessionUpload
+from .._uploads import UploadCheckpoint
 from ._object_store import SyncObjectStoreConnector
 
 
@@ -60,7 +62,10 @@ class SyncGCSConnector(SyncObjectStoreConnector):
     def _put(self, bucket: str, key: str, data: bytes) -> None:
         self._gcs.put(bucket, key, data)
 
-    def _upload(self, bucket: str, key: str, parts: Iterator[bytes]) -> None:
+    def _upload(self, bucket: str, key: str, parts: Iterator[bytes], checkpoint: Optional[UploadCheckpoint]) -> None:
+        if checkpoint is not None:
+            self._upload_session(bucket, key, parts, checkpoint)
+            return
         reader = PartReader(lambda: next(parts, None))
         try:
             self._call("upload_object", lambda: self._gcs.upload(bucket, key, reader), f"{bucket}/{key}", batched=True)
@@ -68,6 +73,19 @@ class SyncGCSConnector(SyncObjectStoreConnector):
             if reader.source_error is not None:
                 raise reader.source_error
             raise
+
+    def _upload_session(self, bucket: str, key: str, parts: Iterator[bytes], checkpoint: UploadCheckpoint) -> None:
+        resource = f"{bucket}/{key}"
+        upload = SessionUpload(self._gcs, bucket, key, checkpoint)
+        self._call("start_upload", upload.open, resource)
+        data = next(parts, None)
+        while data is not None:
+            upload.check(data)
+            following = next(parts, None)
+            if following is None:
+                upload.check_end()
+            self._call("upload_part", partial(upload.send, data, following is None), resource)
+            data = following
 
     def _list(self, bucket: str, prefix: str, cursor: Optional[str], page_size: int) -> ObjectPage:
         return self._gcs.list_page(bucket, prefix, cursor, page_size)

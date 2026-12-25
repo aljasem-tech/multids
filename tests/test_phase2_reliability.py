@@ -1,3 +1,4 @@
+# mypy: disable-error-code="arg-type"
 """Phase 2: deterministic tests for failure-safe data movement.
 
 Covers the exit criteria: timeouts, cancellation, retries, partial writes,
@@ -6,11 +7,11 @@ guarantees. All tests use mocked backends (no live services).
 """
 
 import asyncio
-import json
 
 import pytest
 
 from multids import workflows
+from multids.connectors._uploads import UploadCheckpoint
 from multids.connectors.sql import SQLConnectorBase
 from multids.errors import ConnectorConnectionError
 from multids.reliability import RetryConfig, retry_async, with_timeout
@@ -277,6 +278,11 @@ class _S3Client:
         self.uploads.pop(UploadId, None)
 
 
+def _saved(path):
+    checkpoint = UploadCheckpoint(path, True, "s3://b/k", 512)
+    return {"upload_id": checkpoint.upload, "parts": [info for _, info in checkpoint.parts.values()]}
+
+
 def _s3_with_client(client):
     from multids.connectors.s3 import S3Connector
 
@@ -327,10 +333,9 @@ async def test_s3_multipart_resumes_from_checkpoint(tmp_path):
         await conn.write_stream(gen(), bucket="b", key="k", checkpoint_path=str(chk), force_multipart=True)
 
     assert chk.exists(), "checkpoint should be saved for resume"
-    saved = json.loads(chk.read_text())
+    saved = _saved(chk)
     assert saved["upload_id"]
-    first_parts = len(saved["parts"])
-    assert first_parts >= 1
+    assert len(saved["parts"]) == 1
 
     # Second attempt: resume, no failures -> completes, reuses prior parts
     client2 = _S3Client(fail_after=0)
@@ -362,7 +367,7 @@ async def test_s3_resume_does_not_reupload_committed_parts(tmp_path):
     with pytest.raises(ConnectorConnectionError):
         await conn.write_stream(gen(), bucket="b", key="k", checkpoint_path=str(chk), force_multipart=True)
 
-    saved = json.loads(chk.read_text())
+    saved = _saved(chk)
     committed = {p["PartNumber"] for p in saved["parts"]}
     assert committed == {1, 2}
 

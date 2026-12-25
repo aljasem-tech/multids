@@ -83,6 +83,22 @@ def _enable_fast_executemany(cursor: Any) -> Callable[[Any], Any]:
     return to_sql_param
 
 
+@asynccontextmanager
+async def _open_cursor(conn: Any) -> AsyncIterator[Any]:
+    """Lend a cursor. aioodbc commits afterwards, or rolls back after an error."""
+    manager = conn.cursor()
+    cursor = await manager.__aenter__()
+    try:
+        yield cursor
+    except BaseException as exc:
+        try:
+            await manager.__aexit__(type(exc), exc, exc.__traceback__)
+        except Exception:  # Without a connection there is nothing to roll back, and the first error says why.
+            pass
+        raise
+    await manager.__aexit__(None, None, None)
+
+
 class MSSQLConnector(AsyncConnectorContext, Connector):
     """
     Async SQL Server connector using aioodbc.
@@ -240,7 +256,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         try:
             await self._ensure_pool()
             async with self._acquire() as conn:
-                async with conn.cursor() as cur:
+                async with _open_cursor(conn) as cur:
                     await cur.execute("SELECT 1")
             return True
         except Exception:
@@ -255,7 +271,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         async def run() -> WriteResult:
             try:
                 async with self._acquire() as conn:
-                    async with conn.cursor() as cur:
+                    async with _open_cursor(conn) as cur:
                         await cur.execute(*bound)
                         rowcount = getattr(cur, "rowcount", -1)
                         return WriteResult(items_written=1 if rowcount is None or rowcount < 0 else rowcount)
@@ -294,7 +310,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         async def run() -> List[Dict[str, Any]]:
             try:
                 async with self._acquire() as conn:
-                    async with conn.cursor() as cur:
+                    async with _open_cursor(conn) as cur:
                         await cur.execute(*bound)
                         cols = [c[0] for c in cur.description]
                         rows = []
@@ -328,7 +344,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             try:
                 async with AsyncExitStack() as stack:
                     conn = await stack.enter_async_context(self._acquire())
-                    cur = await stack.enter_async_context(conn.cursor())
+                    cur = await stack.enter_async_context(_open_cursor(conn))
                     await cur.execute(*bound)
                     return stack.pop_all(), cur
             except ConnectorDependencyError:
@@ -409,7 +425,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
                 try:
                     async with self._acquire() as conn:
-                        async with conn.cursor() as cur:
+                        async with _open_cursor(conn) as cur:
                             to_param = _enable_fast_executemany(cur)
                             async for batch in timeout.batches(records, batch_size):
                                 for columns, rows in group(batch):
@@ -525,7 +541,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             await self._ensure_pool()
             try:
                 async with self._acquire() as conn:
-                    async with conn.cursor() as cur:
+                    async with _open_cursor(conn) as cur:
                         for cols, rows in groups:
                             key_cols = conflict_columns or cols
                             non_key_cols = [c for c in cols if c not in key_cols]

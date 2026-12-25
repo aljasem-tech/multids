@@ -113,3 +113,36 @@ async def test_write_records_groups_records_by_their_fields():
         ("INSERT INTO tbl ([id],[b]) VALUES (?,?)", [(3, "z")]),
         ("INSERT INTO tbl ([id]) VALUES (?)", [(4,)]),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_lost_connection_is_reported_and_replaced():
+    """aioodbc closes a lost connection, and then fails to close its cursor."""
+
+    class LostError(Exception):
+        pass
+
+    LostError.__name__ = "OperationalError"
+
+    class LostCursor(DummyCursor):
+        async def execute(self, sql, params=None):
+            raise LostError("08S01")
+
+    class LostCursorCtx(DummyCursorCtx):
+        async def __aexit__(self, exc_type, exc, tb):
+            raise RuntimeError("The cursor's connection has been closed.")
+
+    contexts = [LostCursorCtx(LostCursor()), DummyCursorCtx(DummyCursor([(1,)], [("one",)]))]
+
+    class Conn:
+        def cursor(self):
+            return contexts.pop(0)
+
+    class Pool:
+        def acquire(self):
+            return DummyAcquire(Conn())  # type: ignore[arg-type]
+
+    connector = MSSQLConnector(dsn="x", backoff_factor=0)
+    connector._pool = Pool()
+    assert await connector.fetch_rows("SELECT 1 AS one") == [{"one": 1}]
+    assert contexts == []

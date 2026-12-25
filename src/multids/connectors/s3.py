@@ -7,8 +7,7 @@ import os
 import tempfile
 from contextlib import asynccontextmanager
 from functools import partial
-from pathlib import Path
-from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional
 
 from ..batches import aiter_batches
 from ..contracts import (
@@ -28,6 +27,7 @@ from ..interfaces import AsyncConnectorContext, Connector, ContentHook, Readable
 from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..schema import object_from_record
 from ..telemetry import Telemetry
+from ._uploads import UploadCheckpoint, asplit, upload_parts
 
 ProgressCallback = Callable[[int, int], Any]
 OverallProgressCallback = Callable[[int, Optional[int]], Any]
@@ -47,6 +47,13 @@ async def _close_stream(stream: Any) -> None:
     closer = stream.close()
     if inspect.isawaitable(closer):
         await closer
+
+
+async def _chain(first: List[bytes], rest: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    while first:
+        yield first.pop(0)
+    async for part in rest:
+        yield part
 
 
 class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
@@ -446,50 +453,6 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         # Do NOT pass hook to write_bytes
         await self.write_bytes(content.encode("utf-8"), bucket, key)
 
-    def _save_checkpoint(self, checkpoint_file: Path, data: dict) -> None:
-        if checkpoint_file is None:
-            return
-        checkpoint_file.parent.mkdir(parents=True, exist_ok=True)
-        with open(checkpoint_file, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-
-    def _load_checkpoint(self, checkpoint_file: Path) -> Optional[dict]:
-        if checkpoint_file is None or not checkpoint_file.exists():
-            return None
-        try:
-            return json.loads(checkpoint_file.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-
-    async def _resume_upload(
-        self, client: Any, bucket: str, key: str, checkpoint_file: Optional[Path]
-    ) -> Tuple[Optional[str], List[Dict[str, Any]], int, int]:
-        upload_id = None
-        parts: List[Dict[str, Any]] = []
-        part_no = 1
-        uploaded_bytes = 0
-
-        if not checkpoint_file or not checkpoint_file.exists():
-            return upload_id, parts, part_no, uploaded_bytes
-
-        chk = self._load_checkpoint(checkpoint_file)
-        if chk and chk.get("bucket") == bucket and chk.get("key") == key and chk.get("upload_id"):
-            upload_id = chk["upload_id"]
-            try:
-                listed = await client.list_parts(Bucket=bucket, Key=key, UploadId=upload_id)
-                existing = {int(p["PartNumber"]): p for p in listed.get("Parts", [])}
-                for partnum, info in existing.items():
-                    parts.append({"ETag": info["ETag"], "PartNumber": partnum, "size": int(info.get("Size", 0) or 0)})
-                    uploaded_bytes += int(info.get("Size", 0) or 0)
-            except Exception:
-                for p in chk.get("parts", []):
-                    parts.append(p)
-                    uploaded_bytes += int(p.get("size", 0) or 0)
-            if parts:
-                part_no = max(int(p["PartNumber"]) for p in parts) + 1
-
-        return upload_id, parts, part_no, uploaded_bytes
-
     async def _upload_part_from_bytes(
         self,
         client: Any,
@@ -498,35 +461,32 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         upload_id: str,
         part_number: int,
         data: bytes,
-        semaphore: asyncio.Semaphore,
         progress_callback: Optional[ProgressCallback],
     ) -> Dict[str, Any]:
-        async with semaphore:
+        async def run() -> Dict[str, Any]:
+            try:
+                return await client.upload_part(
+                    Bucket=bucket, Key=key, PartNumber=part_number, UploadId=upload_id, Body=data
+                )
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_botocore_error(exc, backend=_BACKEND, operation="s3.upload_part") from exc
 
-            async def run() -> Dict[str, Any]:
-                try:
-                    return await client.upload_part(
-                        Bucket=bucket, Key=key, PartNumber=part_number, UploadId=upload_id, Body=data
-                    )
-                except ConnectorDependencyError:
-                    raise
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    raise map_botocore_error(exc, backend=_BACKEND, operation="s3.upload_part") from exc
-
-            resp = await run_operation(
-                run,
-                config=self.retry_config,
-                backend=_BACKEND,
-                operation_name="s3.upload_part",
-                telemetry=self.telemetry,
-                resource=f"{bucket}/{key}",
-                retry_if=is_connection_failure,
-            )
-            if progress_callback:
-                progress_callback(part_number, len(data))
-            return {"ETag": resp["ETag"], "PartNumber": part_number, "size": len(data)}
+        resp = await run_operation(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="s3.upload_part",
+            telemetry=self.telemetry,
+            resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
+        )
+        if progress_callback:
+            progress_callback(part_number, len(data))
+        return {"ETag": resp["ETag"], "PartNumber": part_number, "size": len(data)}
 
     async def _upload_part_from_file(
         self,
@@ -536,37 +496,34 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         upload_id: str,
         part_number: int,
         path: str,
-        semaphore: asyncio.Semaphore,
         progress_callback: Optional[ProgressCallback],
     ) -> Dict[str, Any]:
-        async with semaphore:
+        async def run() -> Dict[str, Any]:
+            try:
+                with open(path, "rb") as fh:
+                    return await client.upload_part(
+                        Bucket=bucket, Key=key, PartNumber=part_number, UploadId=upload_id, Body=fh
+                    )
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_botocore_error(exc, backend=_BACKEND, operation="s3.upload_part") from exc
 
-            async def run() -> Dict[str, Any]:
-                try:
-                    with open(path, "rb") as fh:
-                        return await client.upload_part(
-                            Bucket=bucket, Key=key, PartNumber=part_number, UploadId=upload_id, Body=fh
-                        )
-                except ConnectorDependencyError:
-                    raise
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    raise map_botocore_error(exc, backend=_BACKEND, operation="s3.upload_part") from exc
-
-            resp = await run_operation(
-                run,
-                config=self.retry_config,
-                backend=_BACKEND,
-                operation_name="s3.upload_part",
-                telemetry=self.telemetry,
-                resource=f"{bucket}/{key}",
-                retry_if=is_connection_failure,
-            )
-            size = os.path.getsize(path)
-            if progress_callback:
-                progress_callback(part_number, size)
-            return {"ETag": resp["ETag"], "PartNumber": part_number, "size": size}
+        resp = await run_operation(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="s3.upload_part",
+            telemetry=self.telemetry,
+            resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
+        )
+        size = os.path.getsize(path)
+        if progress_callback:
+            progress_callback(part_number, size)
+        return {"ETag": resp["ETag"], "PartNumber": part_number, "size": size}
 
     async def _create_multipart_upload(self, client: Any, bucket: str, key: str) -> str:
         async def run() -> Any:
@@ -625,208 +582,134 @@ class S3Connector(AsyncConnectorContext, Connector, Readable, Writable):
         force_multipart: bool = False,
         **kwargs: Any,
     ) -> None:
-        """Write an async byte stream to S3 with resumable multipart support.
+        """Write a byte stream of any length, holding only a few parts in memory.
 
-        If `resume` is True and `checkpoint_path` points to a valid checkpoint file,
-        the upload will attempt to resume from the recorded `upload_id` and parts.
+        With ``checkpoint_path``, the finished parts are recorded in a file.
+        After an error, call the method again with ``resume=True``, the same
+        ``checkpoint_path`` and the whole stream from its beginning. Parts that
+        are stored already are compared and not sent again. A stream with other
+        content raises ``ValueError``.
         """
         if not bucket or not key:
             raise ValueError("bucket and key are required for S3Connector")
         self._require_client()
+        checkpoint = None
+        if checkpoint_path:
+            checkpoint = UploadCheckpoint(checkpoint_path, resume, f"s3://{bucket}/{key}", self.part_size)
         async with self._client_cm() as client:
-            part_no = 1
-            upload_id: Optional[str] = None
-            parts: List[Dict[str, Any]] = []
-            tasks: List[asyncio.Task] = []
-            tmp_files: List[str] = []
+            if checkpoint is not None and checkpoint.upload is not None:
+                if not await self._upload_exists(client, bucket, key, checkpoint.upload):
+                    checkpoint.restart()
+            parts = asplit(stream, checkpoint.part_size if checkpoint else self.part_size)
 
-            uploaded_bytes = 0
-            checkpoint_file: Optional[Path] = Path(checkpoint_path) if checkpoint_path else None
-
-            if resume:
-                upload_id, parts, part_no, uploaded_bytes = await self._resume_upload(
-                    client, bucket, key, checkpoint_file
-                )
-
-            semaphore = asyncio.Semaphore(self.max_concurrency)
-            buffer = bytearray()
-            try:
-                async for chunk in stream:
-                    buffer.extend(chunk)
-                    if upload_id is None:
-                        if force_multipart:
-                            upload_id = await self._create_multipart_upload(client, bucket, key)
-                        else:
-                            if uploaded_bytes + len(buffer) < self.min_multipart_upload_size:
-                                continue
-                            upload_id = await self._create_multipart_upload(client, bucket, key)
-
-                    if len(buffer) >= self.part_size:
-                        if len(buffer) >= self.spill_to_disk_threshold:
-                            tf = tempfile.NamedTemporaryFile(delete=False)
-                            tf.write(bytes(buffer))
-                            tf.close()
-                            tmp_files.append(tf.name)
-                            task = asyncio.create_task(
-                                self._upload_part_from_file(
-                                    client, bucket, key, upload_id, part_no, tf.name, semaphore, progress_callback
-                                )
-                            )
-                        else:
-                            task = asyncio.create_task(
-                                self._upload_part_from_bytes(
-                                    client,
-                                    bucket,
-                                    key,
-                                    upload_id,
-                                    part_no,
-                                    bytes(buffer),
-                                    semaphore,
-                                    progress_callback,
-                                )
-                            )
-
-                        tasks.append(task)
-                        part_no += 1
-                        buffer.clear()
-
-                        if len(tasks) >= self.max_concurrency:
-                            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                            for d in done:
-                                res = d.result()
-                                parts.append(res)
-                                uploaded_bytes += int(res.get("size", 0) or 0)
-                                if checkpoint_file is not None and upload_id is not None:
-                                    self._save_checkpoint(
-                                        checkpoint_file,
-                                        {"bucket": bucket, "key": key, "upload_id": upload_id, "parts": parts},
-                                    )
-                                if overall_progress:
-                                    overall_progress(uploaded_bytes, None)
-                            tasks = list(pending)
-
-                if upload_id is None:
-                    await self._put_object(client, bucket, key, bytes(buffer))
+            # Small objects are sent with a single request.
+            first: List[bytes] = []
+            size = 0
+            multipart = checkpoint is not None and checkpoint.upload is not None
+            while not multipart:
+                part = await anext(parts, None)
+                if part is None:
+                    await self._put_object(client, bucket, key, b"".join(first))
                     if overall_progress:
-                        overall_progress(len(buffer), len(buffer))
+                        overall_progress(size, size)
                     return
+                first.append(part)
+                size += len(part)
+                multipart = force_multipart or size >= self.min_multipart_upload_size
+            await self._upload_multipart(
+                client, bucket, key, _chain(first, parts), checkpoint, progress_callback, overall_progress
+            )
 
-                if buffer:
-                    if len(buffer) >= self.spill_to_disk_threshold:
-                        tf = tempfile.NamedTemporaryFile(delete=False)
-                        tf.write(bytes(buffer))
-                        tf.close()
-                        tmp_files.append(tf.name)
-                        task = asyncio.create_task(
-                            self._upload_part_from_file(
-                                client, bucket, key, upload_id, part_no, tf.name, semaphore, progress_callback
-                            )
-                        )
-                    else:
-                        task = asyncio.create_task(
-                            self._upload_part_from_bytes(
-                                client, bucket, key, upload_id, part_no, bytes(buffer), semaphore, progress_callback
-                            )
-                        )
-                    tasks.append(task)
+    async def _upload_exists(self, client: Any, bucket: str, key: str, upload_id: str) -> bool:
+        """Whether an interrupted upload can be continued."""
+        try:
+            await client.list_parts(Bucket=bucket, Key=key, UploadId=upload_id)
+        except Exception as exc:
+            response = getattr(exc, "response", None)
+            return not isinstance(response, dict) or response.get("Error", {}).get("Code") != "NoSuchUpload"
+        return True
 
-                if tasks:
-                    for t in asyncio.as_completed(tasks):
-                        res = await t
-                        parts.append(res)
-                        uploaded_bytes += int(res.get("size", 0) or 0)
-                        if checkpoint_file is not None and upload_id is not None:
-                            self._save_checkpoint(
-                                checkpoint_file,
-                                {"bucket": bucket, "key": key, "upload_id": upload_id, "parts": parts},
-                            )
-                        if overall_progress:
-                            overall_progress(uploaded_bytes, None)
+    async def _upload_multipart(
+        self,
+        client: Any,
+        bucket: str,
+        key: str,
+        parts: AsyncIterator[bytes],
+        checkpoint: Optional[UploadCheckpoint],
+        progress_callback: Optional[ProgressCallback],
+        overall_progress: Optional[OverallProgressCallback],
+    ) -> None:
+        stored = checkpoint.parts.values() if checkpoint else ()
+        uploaded_bytes = sum(info["size"] for _, info in stored)
+        upload_id = checkpoint.upload if checkpoint else None
+        if upload_id is None:
+            upload_id = await self._create_multipart_upload(client, bucket, key)
+        if checkpoint is not None:
+            checkpoint.start(upload_id)
 
-                parts_sorted = sorted(parts, key=lambda p: int(p["PartNumber"]))
-                # The internal part dicts carry a "size" key for byte accounting and
-                # checkpointing. S3's CompleteMultipartUpload rejects unknown keys, so
-                # send only the fields the API accepts.
-                api_parts = [{k: v for k, v in p.items() if k != "size"} for p in parts_sorted]
+        async def send(number: int, data: bytes) -> Dict[str, Any]:
+            nonlocal uploaded_bytes
+            target = (client, bucket, key, upload_id, number)
+            if len(data) >= self.spill_to_disk_threshold:
+                with tempfile.NamedTemporaryFile(delete=False) as file:
+                    file.write(data)
+                try:
+                    result = await self._upload_part_from_file(*target, file.name, progress_callback)
+                finally:
+                    os.unlink(file.name)
+            else:
+                result = await self._upload_part_from_bytes(*target, data, progress_callback)
+            uploaded_bytes += len(data)
+            if overall_progress:
+                overall_progress(uploaded_bytes, None)
+            return result
 
-                async def complete() -> None:
-                    try:
-                        await client.complete_multipart_upload(
-                            Bucket=bucket,
-                            Key=key,
-                            UploadId=upload_id,
-                            MultipartUpload={"Parts": api_parts},
-                        )
-                    except ConnectorDependencyError:
-                        raise
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        raise map_botocore_error(
-                            exc, backend=_BACKEND, operation="s3.complete_multipart_upload"
-                        ) from exc
+        async def complete() -> None:
+            # "size" is only for this library, and S3 rejects fields it does not know.
+            finished = [{"ETag": part["ETag"], "PartNumber": part["PartNumber"]} for part in results]
+            await client.complete_multipart_upload(
+                Bucket=bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": finished}
+            )
 
-                await run_operation(
-                    complete,
-                    config=self.retry_config,
-                    backend=_BACKEND,
-                    operation_name="s3.complete_multipart_upload",
-                    telemetry=self.telemetry,
-                    resource=f"{bucket}/{key}",
-                    retry_if=is_connection_failure,
-                )
+        try:
+            results = await upload_parts(parts, send, self.max_concurrency, checkpoint)
+            await self._call_upload("complete_multipart_upload", complete, bucket, key)
+        except BaseException:
+            if checkpoint is None:
+                await self._abort_upload(client, bucket, key, upload_id)
+            raise
+        if checkpoint is not None:
+            checkpoint.remove()
 
-                if checkpoint_file is not None and checkpoint_file.exists():
-                    try:
-                        checkpoint_file.unlink()
-                    except Exception:
-                        pass
-            except Exception:
-                if upload_id is not None and checkpoint_file is not None:
-                    # Resumable: persist state so a retry can continue from here.
-                    try:
-                        self._save_checkpoint(
-                            checkpoint_file,
-                            {"bucket": bucket, "key": key, "upload_id": upload_id, "parts": parts},
-                        )
-                    except Exception:
-                        pass
-                else:
-                    # Non-resumable: clean up the incomplete multipart upload so we
-                    # do not leave orphaned parts (and do not silently lose data).
-                    if upload_id is not None:
-                        try:
+    async def _abort_upload(self, client: Any, bucket: str, key: str, upload_id: str) -> None:
+        """Remove the parts of a failed upload, which would cost money. The caller reports the first error."""
 
-                            async def abort() -> None:
-                                try:
-                                    await client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)
-                                except ConnectorDependencyError:
-                                    raise
-                                except asyncio.CancelledError:
-                                    raise
-                                except Exception as exc:
-                                    raise map_botocore_error(
-                                        exc, backend=_BACKEND, operation="s3.abort_multipart_upload"
-                                    ) from exc
+        async def abort() -> None:
+            await client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)
 
-                            await run_operation(
-                                abort,
-                                config=self.retry_config,
-                                backend=_BACKEND,
-                                operation_name="s3.abort_multipart_upload",
-                                telemetry=self.telemetry,
-                                resource=f"{bucket}/{key}",
-                                retry_if=is_connection_failure,
-                            )
-                        except Exception:
-                            pass
+        try:
+            await self._call_upload("abort_multipart_upload", abort, bucket, key)
+        except Exception:
+            pass
+
+    async def _call_upload(self, name: str, operation: Callable[[], Any], bucket: str, key: str) -> None:
+        async def run() -> None:
+            try:
+                await operation()
+            except (ConnectorDependencyError, asyncio.CancelledError):
                 raise
-            finally:
-                for p in tmp_files:
-                    try:
-                        os.unlink(p)
-                    except Exception:
-                        pass
+            except Exception as exc:
+                raise map_botocore_error(exc, backend=_BACKEND, operation=f"s3.{name}") from exc
+
+        await run_operation(
+            run,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name=f"s3.{name}",
+            telemetry=self.telemetry,
+            resource=f"{bucket}/{key}",
+            retry_if=is_connection_failure,
+        )
 
     async def write_bytes(
         self,

@@ -26,20 +26,9 @@ from ..interfaces import AsyncConnectorContext, Connector, ContentHook, Readable
 from ..reliability import RetryConfig, is_connection_failure, run_operation
 from ..schema import object_from_record
 from ..telemetry import Telemetry
+from ._uploads import UploadCheckpoint, asplit
 
 T = TypeVar("T")
-
-
-async def _split(stream: AsyncIterator[bytes], size: int) -> AsyncIterator[bytes]:
-    """Regroup a byte stream into parts of exactly ``size`` bytes; only the last one can be shorter."""
-    buffer = bytearray()
-    async for chunk in stream:
-        buffer.extend(chunk)
-        while len(buffer) >= size:
-            yield bytes(buffer[:size])
-            del buffer[:size]
-    if buffer:
-        yield bytes(buffer)
 
 
 class ObjectStoreConnector(AsyncConnectorContext, Connector, Readable, Writable):
@@ -186,29 +175,45 @@ class ObjectStoreConnector(AsyncConnectorContext, Connector, Readable, Writable)
         bucket: Optional[str] = None,
         key: Optional[str] = None,
         hook: Optional[ContentHook] = None,
+        *,
+        checkpoint_path: Optional[str] = None,
+        resume: bool = False,
     ) -> None:
         """Write a byte stream of any length, holding only a few parts in memory.
 
         The object appears when the upload is complete. After an error, an
         existing object keeps its old content.
+
+        With ``checkpoint_path``, the progress is recorded in a file. After an
+        error, call the method again with ``resume=True``, the same
+        ``checkpoint_path`` and the whole stream from its beginning. Parts that
+        are stored already are compared and not sent again. A stream with other
+        content raises ``ValueError``.
         """
         bucket, key = self._check(bucket, key)
         if hook:
             stream = await hook.pre_write(stream)
-        parts = _split(stream, self.part_size)
+        checkpoint = None
+        if checkpoint_path:
+            target = f"{self.backend}://{bucket}/{key}"
+            checkpoint = UploadCheckpoint(checkpoint_path, resume, target, self.part_size)
+        parts = asplit(stream, checkpoint.part_size if checkpoint else self.part_size)
         first = await anext(parts, b"")
         second = await anext(parts, None)
-        if second is None:
+        if second is None and (checkpoint is None or checkpoint.upload is None):
             await self._call("put_object", lambda: self._put(bucket, key, first), f"{bucket}/{key}")
             return
 
         async def all_parts() -> AsyncIterator[bytes]:
             yield first
-            yield second
+            if second is not None:
+                yield second
             async for part in parts:
                 yield part
 
-        await self._upload(bucket, key, all_parts())
+        await self._upload(bucket, key, all_parts(), checkpoint)
+        if checkpoint is not None:
+            checkpoint.remove()
 
     async def write_bytes(
         self,
@@ -394,7 +399,9 @@ class ObjectStoreConnector(AsyncConnectorContext, Connector, Readable, Writable)
         """Write an object with one request."""
         raise NotImplementedError
 
-    async def _upload(self, bucket: str, key: str, parts: AsyncIterator[bytes]) -> None:
+    async def _upload(
+        self, bucket: str, key: str, parts: AsyncIterator[bytes], checkpoint: Optional[UploadCheckpoint]
+    ) -> None:
         """Write an object from several parts so that it only appears when all are written."""
         raise NotImplementedError
 

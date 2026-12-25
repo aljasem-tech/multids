@@ -61,7 +61,7 @@ jobs:
           print("buckets:", [b["Name"] for b in s3.list_buckets()["Buckets"]])
           PY
       - name: Run S3 integration tests
-        run: pytest tests/integration/test_s3_integration.py tests/integration/test_parquet_integration.py -m real_integration -vv
+        run: pytest tests/integration/test_s3_integration.py tests/integration/test_resume_integration.py tests/integration/test_parquet_integration.py -m real_integration -vv
 
   mysql:
     name: MySQL (${{ matrix.python-version }})
@@ -269,6 +269,22 @@ jobs:
           PY
       - name: Run Azure, Google Cloud and Redis integration tests
         run: pytest tests/integration/test_object_stores_integration.py tests/integration/test_redis_integration.py tests/integration/test_parquet_integration.py tests/integration/test_rotation_integration.py -m real_integration -q -rs
+      - name: Run Azure resume tests
+        run: pytest tests/integration/test_resume_integration.py -k azure -q
+      - name: Run Google resume tests against Google's storage-testbench
+        # fake-gcs-server does not support questions about the state of an upload.
+        env:
+          STORAGE_EMULATOR_HOST: http://127.0.0.1:9000
+        run: |
+          python -m venv /tmp/testbench
+          /tmp/testbench/bin/pip install -q "git+https://github.com/googleapis/storage-testbench@v0.67.0"
+          /tmp/testbench/bin/python -c "
+          from testbench import rest_server
+          from werkzeug.serving import run_simple
+          run_simple('127.0.0.1', 9000, rest_server.server, threaded=True)" > testbench.log 2>&1 &
+          for i in $(seq 1 30); do curl -s http://127.0.0.1:9000/ >/dev/null && break; sleep 1; done
+          python -c "from google.cloud import storage; storage.Client().create_bucket('multids-it')"
+          pytest tests/integration/test_resume_integration.py -k gcs -q || { tail -50 testbench.log; exit 1; }
 
   athena:
     name: Athena (opt-in)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, AsyncIterator, Optional
@@ -11,6 +10,7 @@ from ..contracts import ObjectInfo, ObjectPage
 from ..errors import ConnectorDependencyError, ConnectorOperationError
 from ..telemetry import Telemetry
 from ._object_store import ObjectStoreConnector
+from ._uploads import UploadCheckpoint, upload_parts
 
 _INSTALL_HINT = "azure-storage-blob is required; install it with `pip install multids[azure]`"
 
@@ -37,6 +37,12 @@ def presign_blob(service: Any, bucket: str, key: str, expiration: int, method: s
         expiry=datetime.now(timezone.utc) + timedelta(seconds=expiration),
     )
     return f"{service.get_blob_client(bucket, key).url}?{signature}"
+
+
+def keep_staged(checkpoint: UploadCheckpoint, blocks: Any) -> None:
+    """Forget parts that Azure has removed, which happens after a week or when the blob is written otherwise."""
+    staged = {block.id for block in blocks}
+    checkpoint.parts = {number: part for number, part in checkpoint.parts.items() if part[1] in staged}
 
 
 class AzureBlobConnector(ObjectStoreConnector):
@@ -118,36 +124,40 @@ class AzureBlobConnector(ObjectStoreConnector):
     async def _put(self, bucket: str, key: str, data: bytes) -> None:
         await self._service().get_blob_client(bucket, key).upload_blob(data, overwrite=True)
 
-    async def _upload(self, bucket: str, key: str, parts: AsyncIterator[bytes]) -> None:
+    async def _upload(
+        self, bucket: str, key: str, parts: AsyncIterator[bytes], checkpoint: Optional[UploadCheckpoint]
+    ) -> None:
         blob = self._service().get_blob_client(bucket, key)
         from azure.storage.blob import BlobBlock
 
+        resource = f"{bucket}/{key}"
+        if checkpoint is not None:
+            if checkpoint.upload is not None:
+                blocks = await self._call("get_block_list", lambda: self._staged_blocks(blob), resource)
+                keep_staged(checkpoint, blocks)
+            checkpoint.start(checkpoint.upload or uuid.uuid4().hex)
         # Unique ids keep blocks of an earlier, failed upload out of this one.
-        upload_id = uuid.uuid4().hex
-        block_ids: list[str] = []
-        tasks: set[asyncio.Task[Any]] = set()
+        upload_id = checkpoint.upload if checkpoint else uuid.uuid4().hex
 
-        async def stage(block_id: str, data: bytes) -> None:
-            await self._call("put_block", lambda: blob.stage_block(block_id, data), f"{bucket}/{key}")
+        async def stage(number: int, data: bytes) -> str:
+            if number > _MAX_BLOCKS:
+                raise ConnectorOperationError("the blob needs more than 50,000 blocks; increase part_size")
+            block_id = f"{upload_id}-{number:05d}"
+            await self._call("put_block", lambda: blob.stage_block(block_id, data), resource)
+            return block_id
 
+        block_ids = await upload_parts(parts, stage, self.max_concurrency, checkpoint)
+        committed = [BlobBlock(block_id=block_id) for block_id in block_ids]
+        await self._call("put_block_list", lambda: blob.commit_block_list(committed), resource)
+
+    @staticmethod
+    async def _staged_blocks(blob: Any) -> Any:
         try:
-            async for part in parts:
-                if len(block_ids) >= _MAX_BLOCKS:
-                    raise ConnectorOperationError("the blob needs more than 50,000 blocks; increase part_size")
-                block_ids.append(f"{upload_id}-{len(block_ids):05d}")
-                tasks.add(asyncio.create_task(stage(block_ids[-1], part)))
-                if len(tasks) >= self.max_concurrency:
-                    done, tasks = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                    for task in done:
-                        task.result()
-            await asyncio.gather(*tasks)
-        except BaseException:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            return (await blob.get_block_list("uncommitted"))[1]
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return []
             raise
-        blocks = [BlobBlock(block_id=block_id) for block_id in block_ids]
-        await self._call("put_block_list", lambda: blob.commit_block_list(blocks), f"{bucket}/{key}")
 
     async def _list(self, bucket: str, prefix: str, cursor: Optional[str], page_size: int) -> ObjectPage:
         blobs = (

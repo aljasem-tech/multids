@@ -11,7 +11,8 @@ from datetime import timedelta
 from typing import Any, Callable, Optional
 
 from ..contracts import ObjectInfo, ObjectPage
-from ..errors import ConnectorDependencyError, ConnectorOperationError
+from ..errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorOperationError
+from ._uploads import UploadCheckpoint, digest_of
 
 _INSTALL_HINT = "google-cloud-storage is required; install it with `pip install multids[gcs]`"
 
@@ -135,6 +136,36 @@ class GCSClient:
             reader, content_type="application/octet-stream", timeout=self._timeout, retry=DEFAULT_RETRY
         )
 
+    def start_session(self, bucket: str, key: str) -> str:
+        """Start an upload that can be continued later, and return its address."""
+        return self._blob(bucket, key).create_resumable_upload_session(
+            content_type="application/octet-stream", timeout=self._timeout
+        )
+
+    def _put_range(self, url: str, data: bytes, content_range: str) -> tuple[int, bool]:
+        """Send a request of an upload. Return the number of bytes that are stored, and whether it is complete."""
+        response = self.client()._http.request(
+            "PUT", url, data=data, headers={"Content-Range": f"bytes {content_range}"}, timeout=self._timeout
+        )
+        if response.status_code in (200, 201):
+            return 0, True
+        if response.status_code == 308:
+            stored = response.headers.get("Range")
+            return (int(stored.rpartition("-")[2]) + 1 if stored else 0), False
+        from google.cloud.exceptions import from_http_response
+
+        raise from_http_response(response)
+
+    def session_offset(self, url: str) -> Optional[int]:
+        """Return how many bytes Google has stored, or ``None`` when the upload cannot be continued."""
+        try:
+            offset, complete = self._put_range(url, b"", "*/*")
+        except Exception as exc:
+            if getattr(exc, "code", None) in (404, 410):
+                return None
+            raise
+        return None if complete else offset
+
     def list_page(self, bucket: str, prefix: str, cursor: Optional[str], page_size: int) -> ObjectPage:
         blobs = self.client().list_blobs(
             bucket, prefix=prefix or None, page_token=cursor, page_size=page_size, timeout=self._timeout, retry=None
@@ -163,3 +194,67 @@ class GCSClient:
             raise ConnectorOperationError(
                 "Google presigned URLs need the credentials of a service account key"
             ) from exc
+
+
+class SessionUpload:
+    """Sends the parts of an upload with a checkpoint, one after the other.
+
+    The digest of a part is recorded before the part is sent. So every byte that Google has can be compared with the
+    stream when the upload continues, even if the program stopped in the middle of a part.
+    """
+
+    def __init__(self, client: GCSClient, bucket: str, key: str, checkpoint: UploadCheckpoint):
+        self._client, self._bucket, self._key = client, bucket, key
+        self._checkpoint = checkpoint
+        self._stored = 0
+        self._position = 0
+        self._number = 0
+        self._failed = False
+
+    def open(self) -> None:
+        checkpoint = self._checkpoint
+        if checkpoint.upload is not None:
+            stored = self._client.session_offset(checkpoint.upload)
+            if stored is None or stored > len(checkpoint.parts) * checkpoint.part_size:
+                checkpoint.restart()
+            else:
+                self._stored = stored
+        checkpoint.start(checkpoint.upload or self._client.start_session(self._bucket, self._key))
+
+    def check(self, data: bytes) -> None:
+        """Compare the next part with the interrupted upload, or record it."""
+        self._number += 1
+        digest = digest_of(data)
+        if self._checkpoint.find(self._number, digest) is None:
+            self._checkpoint.add(self._number, digest)
+
+    def check_end(self) -> None:
+        self._checkpoint.finish(self._number)
+
+    def send(self, data: bytes, last: bool) -> None:
+        """Send what Google does not have yet of this part. It can be called again after an error."""
+        url = str(self._checkpoint.upload)
+        end = self._position + len(data)
+        if self._failed:
+            stored = self._client.session_offset(url)
+            if stored is None:
+                if last:
+                    # The answer to the last request was lost. The object is there if nothing went wrong.
+                    size, _ = self._client.head(self._bucket, self._key)
+                    if size == end:
+                        return
+                raise ConnectorOperationError("Google ended the upload; start it again")
+            self._stored = stored
+        self._failed = True
+        while self._stored < end or last:
+            rest = data[self._stored - self._position :]
+            total = str(end) if last else "*"
+            span = f"{self._stored}-{end - 1}" if rest else "*"
+            stored, complete = self._client._put_range(url, rest, f"{span}/{total}")
+            if complete:
+                break
+            if stored <= self._stored:
+                raise ConnectorConnectionError("Google did not store the data")
+            self._stored = stored
+        self._position = end
+        self._failed = False

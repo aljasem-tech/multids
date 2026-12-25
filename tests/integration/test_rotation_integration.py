@@ -93,7 +93,7 @@ async def test_redis():
         try:
             await resolve(connector.set(user, "x"))
             await resolve(connector.close())
-            await server.acl_setuser(user, passwords=["-first", "+second"])
+            await server.acl_setuser(user, enabled=True, passwords=["-first", "+second"])
             provider.value = "second"
             assert await resolve(connector.get(user)) == b"x"
         finally:

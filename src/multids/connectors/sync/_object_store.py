@@ -26,20 +26,9 @@ from ...interfaces import SyncConnector, SyncConnectorContext, SyncContentHook, 
 from ...reliability import RetryConfig, is_connection_failure, run_operation_sync
 from ...schema import object_from_record
 from ...telemetry import Telemetry
+from .._uploads import UploadCheckpoint, split
 
 T = TypeVar("T")
-
-
-def _split(stream: Iterator[bytes], size: int) -> Iterator[bytes]:
-    """Regroup a byte stream into parts of exactly ``size`` bytes; only the last one can be shorter."""
-    buffer = bytearray()
-    for chunk in stream:
-        buffer.extend(chunk)
-        while len(buffer) >= size:
-            yield bytes(buffer[:size])
-            del buffer[:size]
-    if buffer:
-        yield bytes(buffer)
 
 
 class SyncObjectStoreConnector(SyncConnectorContext, SyncConnector, SyncReadable, SyncWritable):
@@ -175,29 +164,45 @@ class SyncObjectStoreConnector(SyncConnectorContext, SyncConnector, SyncReadable
         bucket: Optional[str] = None,
         key: Optional[str] = None,
         hook: Optional[SyncContentHook] = None,
+        *,
+        checkpoint_path: Optional[str] = None,
+        resume: bool = False,
     ) -> None:
         """Write a byte stream of any length, holding only a few parts in memory.
 
         The object appears when the upload is complete. After an error, an
         existing object keeps its old content.
+
+        With ``checkpoint_path``, the progress is recorded in a file. After an
+        error, call the method again with ``resume=True``, the same
+        ``checkpoint_path`` and the whole stream from its beginning. Parts that
+        are stored already are compared and not sent again. A stream with other
+        content raises ``ValueError``.
         """
         bucket, key = self._check(bucket, key)
         if hook:
             stream = hook.pre_write(stream)
-        parts = _split(stream, self.part_size)
+        checkpoint = None
+        if checkpoint_path:
+            target = f"{self.backend}://{bucket}/{key}"
+            checkpoint = UploadCheckpoint(checkpoint_path, resume, target, self.part_size)
+        parts = split(stream, checkpoint.part_size if checkpoint else self.part_size)
         first = next(parts, b"")
         second = next(parts, None)
-        if second is None:
+        if second is None and (checkpoint is None or checkpoint.upload is None):
             self._call("put_object", lambda: self._put(bucket, key, first), f"{bucket}/{key}")
             return
 
         def all_parts() -> Iterator[bytes]:
             yield first
-            yield second
+            if second is not None:
+                yield second
             for part in parts:
                 yield part
 
-        self._upload(bucket, key, all_parts())
+        self._upload(bucket, key, all_parts(), checkpoint)
+        if checkpoint is not None:
+            checkpoint.remove()
 
     def write_bytes(
         self,
@@ -381,7 +386,7 @@ class SyncObjectStoreConnector(SyncConnectorContext, SyncConnector, SyncReadable
         """Write an object with one request."""
         raise NotImplementedError
 
-    def _upload(self, bucket: str, key: str, parts: Iterator[bytes]) -> None:
+    def _upload(self, bucket: str, key: str, parts: Iterator[bytes], checkpoint: Optional[UploadCheckpoint]) -> None:
         """Write an object from several parts so that it only appears when all are written."""
         raise NotImplementedError
 

@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Incremental sync:** `sync_changes()` copies only the records that are new or changed since the last run.
 - **Parquet:** `multids.parquet` reads and writes Parquet files in S3, Azure Blob Storage, Google Cloud Storage and local directories. `ParquetSource` makes them a source for `transfer()`. Install `multids[parquet]`.
+- **Uploads to Azure Blob Storage and Google Cloud Storage can continue after an interruption:** `write_stream()` accepts `checkpoint_path` and `resume`, as for S3.
 - **Changing passwords:** the connection string of the SQL connectors, `password` of the Redis connectors, and `api_key` and `basic_auth` of the OpenSearch connectors accept a function or a provider from `multids.secret_providers`: `AWSSecret`, `VaultSecret`, `FileSecret` and `EnvironmentSecret`. A rotated password is used without creating the connector again.
 - **Connection pools:** every connector for SQL databases, S3 and Redis accepts `pool_config`, and the SQL connectors report `pool_stats`. `PoolConfig` has the new setting `max_lifetime`, and configuration files accept `pool_max_size` and related settings.
 
@@ -22,6 +23,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Resuming an S3 upload could write a wrong object:** `write_stream(resume=True)` added the whole stream after the parts that were already stored. Now it compares the stream with those parts, sends only the missing ones, and raises `ValueError` if the stream has other content. **Check objects that were written with `resume=True`.** A checkpoint file from an older version is ignored, and the upload starts from the beginning.
+- S3 multipart uploads have parts of exactly `part_size`, and a failed or cancelled upload leaves no requests running.
+- The async SQL Server connector reports a lost connection as `ConnectorConnectionError` and tries again. Before, an error of aioodbc hid the real one.
 - SQLAlchemy-based connectors ignored `max_overflow` and `pool_timeout`, and `pool_stats.active` showed the size of the pool instead of the connections in use.
 - `fetch_rows()` of the MySQL connectors and `fetch_iter()` of the SQL Server connectors open another connection when the server closed the first one. Before, async MySQL tried again on the closed connection, and the others did not try again.
 - Errors while reading rows from the async MySQL connector are raised as `ConnectorError` types.

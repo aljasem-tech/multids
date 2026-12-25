@@ -1,7 +1,6 @@
-import json
-
 import pytest
 
+from multids.connectors._uploads import UploadCheckpoint
 from multids.connectors.s3 import S3Connector
 
 
@@ -108,14 +107,13 @@ async def test_resume_from_checkpoint(tmp_path):
         await conn.write_stream(gen(), bucket="b", key="k", checkpoint_path=str(chk), force_multipart=True)
 
     assert chk.exists(), "checkpoint file should exist after partial upload"
-    data = json.loads(chk.read_text())
-    assert data.get("upload_id")
-    # Now resume with a client that knows about the existing part
-    # normalize size key (checkpoint uses 'size') to 'Size' expected by list_parts
+    checkpoint = UploadCheckpoint(chk, True, "s3://b/k", 1024)
+    assert checkpoint.upload == "upload-1"
     existing_parts = [
-        {"PartNumber": p["PartNumber"], "ETag": p["ETag"], "Size": int(p.get("size", p.get("Size", 0)) or 0)}
-        for p in data.get("parts", [])
+        {"PartNumber": info["PartNumber"], "ETag": info["ETag"], "Size": info["size"]}
+        for _, info in checkpoint.parts.values()
     ]
+    assert existing_parts
     completing = CompletingClient(existing_parts)
     await conn.close()
     conn._session = type("S", (), {"client": lambda self, *a, **k: Ctx(completing)})()
@@ -123,5 +121,7 @@ async def test_resume_from_checkpoint(tmp_path):
     # Resume should complete without raising
     await conn.write_stream(gen(), bucket="b", key="k", resume=True, checkpoint_path=str(chk))
 
+    # Only the missing parts are sent, with their own numbers.
+    assert sorted(completing.uploads["upload-1"]) == [(2, 1024), (3, 1024), (4, 128)]
     # checkpoint should be removed on success
     assert not chk.exists()

@@ -13,6 +13,14 @@ from typing import Any
 
 import pytest
 
+try:
+    import pyodbc
+
+    # The ODBC driver manager would keep closed connections open, together with their user.
+    pyodbc.pooling = False
+except ImportError:
+    pass
+
 VARIABLES = {"postgres": "MULTIDS_POSTGRES_URL", "mysql": "MULTIDS_MYSQL_URL", "mssql": "MULTIDS_MSSQL_DSN"}
 ASYNC_BACKENDS = ["postgres-async", "mysql-async", "mssql-async"]
 SYNC_BACKENDS = ["postgres-sync", "mysql-sync", "mssql-sync"]
