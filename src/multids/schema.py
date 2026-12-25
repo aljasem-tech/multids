@@ -21,6 +21,7 @@ from enum import Enum
 from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import SchemaDescription
+from .errors import ConnectorOperationError
 
 # ---------------------------------------------------------------------------
 # Canonical multids type names
@@ -587,6 +588,18 @@ def read_bulk_delete(response: Mapping[str, Any]) -> tuple[int, list[dict[str, A
         elif outcome.get("result") == "deleted":
             deleted += 1
     return deleted, failures
+
+
+def search_hits(response: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return the hits of a search page, or raise when OpenSearch could not search every shard.
+
+    OpenSearch reports success with the hits of the other shards, so records would be missing without a notice.
+    """
+    failed = response.get("_shards", {}).get("failed", 0)
+    if failed or response.get("timed_out"):
+        reason = f"{failed} shards failed" if failed else "it timed out"
+        raise ConnectorOperationError(f"opensearch search returned only a part of the hits, because {reason}")
+    return response.get("hits", {}).get("hits", [])
 
 
 def check_unique_sort(hits: list[dict[str, Any]], page_size: int) -> None:

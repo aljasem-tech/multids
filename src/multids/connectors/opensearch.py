@@ -33,6 +33,7 @@ from ..schema import (
     map_opensearch_type,
     random_document_id,
     read_bulk_delete,
+    search_hits,
     split_document_id,
 )
 from ..telemetry import Telemetry
@@ -588,7 +589,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
                 "POST", f"/{index}/_search", json=body, headers=self._auth_headers(), **self._auth_kwargs()
             )
             self._raise_for_status(r)
-            hits = r.json()["hits"]["hits"]
+            hits = search_hits(r.json())
             check_unique_sort(hits, page_size)
             for hit in hits[:page_size]:
                 yield hit
@@ -607,7 +608,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
         self._raise_for_status(r)
         data = r.json()
         scroll_id = data.get("_scroll_id")
-        hits = data.get("hits", {}).get("hits", [])
+        hits = search_hits(data)
         for h in hits:
             yield h
 
@@ -625,7 +626,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
                 self._raise_for_status(r)
                 data = r.json()
                 scroll_id = data.get("_scroll_id")
-                hits = data.get("hits", {}).get("hits", [])
+                hits = search_hits(data)
                 if not hits:
                     break
                 for h in hits:
