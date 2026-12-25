@@ -19,7 +19,7 @@ from multids.contracts import BulkWriteResult, Capabilities, SchemaDescription, 
 from multids.error_mapping import map_sqlalchemy_error
 from multids.errors import ConnectorConnectionError, ConnectorDataError
 from multids.reliability import BatchReader, BatchTimeout
-from multids.schema import coerce_record, map_sql_type, to_sql_param
+from multids.schema import coerce_record, map_sql_type, to_mssql_param, to_sql_param
 from multids.workflows import FileCheckpointStore, RecordCopyResult, TransferCursor, stream_transfer, transfer
 
 
@@ -116,6 +116,12 @@ def test_sql_params_convert_only_what_drivers_reject():
         assert to_sql_param(value) is value
     with pytest.raises(TypeError, match="not JSON serializable"):
         to_sql_param({"x": object()})
+
+
+def test_sql_server_gets_times_as_text():
+    assert to_mssql_param(time(1, 2, 3, 456)) == "01:02:03.000456"
+    assert to_mssql_param([1]) == "[1]"
+    assert to_mssql_param(NOON) is NOON
 
 
 @pytest.mark.parametrize(

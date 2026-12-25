@@ -8,7 +8,7 @@ from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import BatchTimeout, RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_sql_param
+from ..schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_mssql_param
 from ..telemetry import Telemetry
 
 _BACKEND = "mssql"
@@ -16,6 +16,10 @@ _BACKEND = "mssql"
 
 def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
+
+
+def _params(params: Sequence[Any] | None) -> list[Any]:
+    return [to_mssql_param(value) for value in params or ()]
 
 
 class MSSQLConnector(AsyncConnectorContext, Connector):
@@ -138,7 +142,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute(sql, params or [])
+                        await cur.execute(sql, _params(params))
                         rowcount = getattr(cur, "rowcount", -1)
                         return WriteResult(items_written=rowcount if rowcount and rowcount > 0 else 1)
             except ConnectorDependencyError:
@@ -167,7 +171,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
-                        await cur.execute(sql, params or [])
+                        await cur.execute(sql, _params(params))
                         cols = [c[0] for c in cur.description]
                         rows = []
                         async for r in cur:
@@ -194,7 +198,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         try:
             async with self._pool.acquire() as conn:
                 async with conn.cursor() as cur:
-                    await cur.execute(sql, params or [])
+                    await cur.execute(sql, _params(params))
                     cols = [c[0] for c in cur.description]
                     async for r in cur:
                         yield {k: v for k, v in zip(cols, r)}
@@ -244,7 +248,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                                     placeholders = ",".join("?" for _ in columns)
                                     sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
                                     await cur.executemany(
-                                        sql, [tuple(to_sql_param(value) for value in row) for row in rows]
+                                        sql, [tuple(to_mssql_param(value) for value in row) for row in rows]
                                     )
                                 written += len(batch)
                 except ConnectorDependencyError:
@@ -369,7 +373,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                             insert_placeholders = ", ".join("?" for _ in cols)
 
                             for record in rows:
-                                record = {column: to_sql_param(value) for column, value in record.items()}
+                                record = {column: to_mssql_param(value) for column, value in record.items()}
                                 values = [record[c] for c in cols]
                                 if insert_only:
                                     # Just attempt insert; pyodbc will raise on conflict.

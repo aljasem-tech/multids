@@ -31,6 +31,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Checkpoints:** the file is now replaced atomically, so a crash while saving cannot damage it.
 - **Concurrent transfers:** after an error, other batches no longer keep writing in the background.
 - Async PostgreSQL accepts `schema.table` names in bulk writes.
+- SQL Server `TIME` values keep their fractional seconds, which the driver dropped silently.
 - MySQL errors about invalid values are reported as `ConnectorDataError` instead of `ConnectorConnectionError`, so they are no longer retried.
 - Async PostgreSQL and SQL Server no longer open several pools when their first operations start at the same time.
 

@@ -5,7 +5,7 @@ from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import BatchReader, RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_sql_param
+from ...schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_mssql_param, to_sql_param
 from ...telemetry import Telemetry
 
 try:
@@ -18,6 +18,10 @@ _BACKEND = "mssql"
 
 def _is_connection_error(exc: Exception) -> bool:
     return isinstance(exc, ConnectorConnectionError)
+
+
+def _params(params: Sequence[Any] | None) -> list[Any]:
+    return [to_mssql_param(value) for value in params or ()]
 
 
 class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
@@ -140,7 +144,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                 self.connect()
             try:
                 cursor = self._conn.cursor()
-                cursor.execute(sql, params or [])
+                cursor.execute(sql, _params(params))
                 self._conn.commit()
             except ConnectorDependencyError:
                 raise
@@ -169,7 +173,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             self.connect()
         try:
             cursor = self._conn.cursor()
-            cursor.execute(sql, params or [])
+            cursor.execute(sql, _params(params))
 
             cols = [c[0] for c in cursor.description]
             for row in cursor:
@@ -225,6 +229,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                     for columns, rows in group(batch):
                         placeholders = ",".join("?" for _ in columns)
                         sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
+                        # fast_executemany keeps the fractions of time values, so to_sql_param is enough.
                         cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
                     written += len(batch)
                 self._conn.commit()
@@ -341,7 +346,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                     insert_placeholders = ", ".join("?" for _ in cols)
 
                     for record in rows:
-                        record = {column: to_sql_param(value) for column, value in record.items()}
+                        record = {column: to_mssql_param(value) for column, value in record.items()}
                         values = [record[c] for c in cols]
                         if insert_only:
                             cursor.execute(
