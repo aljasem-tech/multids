@@ -1,11 +1,11 @@
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence
 
 from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ...error_mapping import map_pyodbc_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
-from ...reliability import RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, split_table_name
+from ...reliability import BatchReader, RetryConfig, run_operation_sync
+from ...schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_sql_param
 from ...telemetry import Telemetry
 
 try:
@@ -112,6 +112,14 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             self._conn.close()
             self._conn = None
 
+    def _rollback(self) -> None:
+        """End a failed transaction, so the connection can be used again."""
+        if self._conn is not None:
+            try:
+                self._conn.rollback()
+            except Exception:  # The connection is lost, which also ends the transaction.
+                self._conn = None
+
     def ping(self) -> bool:
         try:
             if self._conn is None:
@@ -128,6 +136,8 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             self.connect()
 
         def run() -> None:
+            if self._conn is None:  # Lost during an earlier attempt.
+                self.connect()
             try:
                 cursor = self._conn.cursor()
                 cursor.execute(sql, params or [])
@@ -135,6 +145,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
+                self._rollback()
                 raise map_pyodbc_error(exc, operation="mssql.execute") from exc
 
         run_operation_sync(
@@ -163,9 +174,12 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             cols = [c[0] for c in cursor.description]
             for row in cursor:
                 yield {k: v for k, v in zip(cols, row)}
+            # Rows can also come from a write, for example INSERT ... OUTPUT.
+            self._conn.commit()
         except ConnectorDependencyError:
             raise
         except Exception as exc:
+            self._rollback()
             raise map_pyodbc_error(exc, operation="mssql.fetch_iter") from exc
 
     stream_records = fetch_iter
@@ -176,16 +190,27 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
         """
         Bulk insert rows using executemany.
         """
-        self._insert_groups(table, [(columns, rows)], batch_size)
+        self._insert_batches(table, rows, batch_size, lambda batch: [(columns, batch)])
 
-    def _insert_groups(
-        self, table: str, groups: Sequence[tuple[Sequence[str], Sequence[Sequence[Any]]]], batch_size: int
-    ) -> None:
-        """Insert ``(columns, rows)`` groups in a single transaction."""
+    def _insert_batches(
+        self,
+        table: str,
+        records: Iterable[Any],
+        batch_size: int,
+        group: Callable[[list[Any]], Iterable[tuple[Sequence[str], Sequence[Sequence[Any]]]]],
+    ) -> int:
+        """Insert records in batches and a single transaction.
+
+        ``group`` splits a batch into ``(columns, rows)`` pairs.
+        """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
         if self._conn is None:
             self.connect()
+        reader = BatchReader()
 
-        def run() -> None:
+        def run() -> int:
+            written = 0
             try:
                 cursor = self._conn.cursor()
 
@@ -196,22 +221,24 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                 except Exception:
                     pass
 
-                for columns, rows in groups:
-                    placeholders = ",".join(["?" for _ in columns])
-                    cols = ",".join(columns)
-                    sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
-                    for i in range(0, len(rows), batch_size):
-                        cursor.executemany(sql, rows[i : i + batch_size])
+                for batch in reader.batches(records, batch_size):
+                    for columns, rows in group(batch):
+                        placeholders = ",".join("?" for _ in columns)
+                        sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
+                        cursor.executemany(sql, [tuple(to_sql_param(value) for value in row) for row in rows])
+                    written += len(batch)
                 self._conn.commit()
+                return written
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                if self._conn is not None:
-                    self._conn.rollback()
+                self._rollback()
+                if exc is reader.source_error:
+                    raise
                 raise map_pyodbc_error(exc, operation="mssql.bulk_insert") from exc
 
         # Bulk inserts are not idempotent; do not retry (would duplicate rows).
-        run_operation_sync(
+        return run_operation_sync(
             run,
             config=self.retry_config,
             backend=_BACKEND,
@@ -224,16 +251,12 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
     def write_records(
         self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
     ) -> BulkWriteResult:
-        """Insert mapping records, writing each one with only the fields it contains."""
-        rows = [dict(record) for record in records]
-        if not rows:
-            return BulkWriteResult(items_written=0)
-        groups = [
-            (columns, [tuple(row[column] for column in columns) for row in group])
-            for columns, group in group_by_columns(rows)
-        ]
-        self._insert_groups(target, groups, batch_size)
-        return BulkWriteResult(items_written=len(rows))
+        """Insert mapping records, writing each one with only the fields it contains.
+
+        Records are sent in batches of ``batch_size``, all in a single
+        transaction. Only one batch is held in memory.
+        """
+        return BulkWriteResult(items_written=self._insert_batches(target, records, batch_size, rows_by_columns))
 
     def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
@@ -318,6 +341,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
                     insert_placeholders = ", ".join("?" for _ in cols)
 
                     for record in rows:
+                        record = {column: to_sql_param(value) for column, value in record.items()}
                         values = [record[c] for c in cols]
                         if insert_only:
                             cursor.execute(
@@ -349,8 +373,7 @@ class SyncMSSQLConnector(SyncConnectorContext, SyncConnector):
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                if self._conn is not None:
-                    self._conn.rollback()
+                self._rollback()
                 raise map_pyodbc_error(exc, operation="mssql.upsert") from exc
 
         run_operation_sync(

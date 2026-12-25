@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import io
+import uuid
+from collections.abc import Mapping as MappingABC
+from datetime import timedelta
+from enum import Enum
 from typing import Any, Iterable, Iterator, Mapping
 
 from ...contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ...error_mapping import map_postgres_error
 from ...errors import ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
-from ...reliability import RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, split_table_name
+from ...reliability import BatchReader, RetryConfig, run_operation_sync
+from ...schema import dump_json, group_by_columns, map_sql_type, split_table_name
 from ...telemetry import Telemetry
 
 try:
@@ -19,6 +23,10 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
     execute_values = None
 
 _BACKEND = "postgres"
+_PREFETCH_ROWS = 1_000
+
+#: Type OIDs of json and jsonb.
+_JSON_OIDS = frozenset({114, 3802})
 
 
 def _is_connection_error(exc: Exception) -> bool:
@@ -33,7 +41,56 @@ def _affected_rows(rowcount: int) -> int:
     return int(rowcount)
 
 
-def _copy_buffer(columns: list[str], records: Iterable[Mapping[str, Any]]) -> io.StringIO:
+def _has_list(records: Iterable[Mapping[str, Any]]) -> bool:
+    """Lists can go to an array or a JSON column, which need different text in a COPY."""
+    return any(isinstance(value, (list, tuple)) for record in records for value in record.values())
+
+
+def _array_literal(values: Iterable[Any]) -> str:
+    """Format a list as a PostgreSQL array, for example ``{"a",NULL}``."""
+    items = []
+    for value in values:
+        if value is None:
+            items.append("NULL")
+        elif isinstance(value, (list, tuple)):
+            items.append(_array_literal(value))
+        else:
+            text = _to_text(value, is_json=False)
+            items.append('"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"')
+    return "{" + ",".join(items) + "}"
+
+
+def _to_text(value: Any, *, is_json: bool) -> str:
+    """Return the PostgreSQL text form of a value that is not None."""
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "\\x" + bytes(value).hex()
+    if is_json or isinstance(value, MappingABC):
+        return dump_json(dict(value) if isinstance(value, MappingABC) else value)
+    if isinstance(value, (list, tuple)):
+        return _array_literal(value)
+    if isinstance(value, timedelta):
+        return f"{value.days} days {value.seconds}.{value.microseconds:06d} seconds"
+    return str(value)
+
+
+def _upsert_param(value: Any, is_json: bool) -> Any:
+    """Convert a value that psycopg2 does not accept as a query parameter."""
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, MappingABC) or (is_json and isinstance(value, (list, tuple))):
+        return dump_json(dict(value) if isinstance(value, MappingABC) else value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    return list(value) if isinstance(value, tuple) else value
+
+
+def _copy_buffer(
+    columns: list[str], records: Iterable[Mapping[str, Any]], json_columns: Iterable[str] = ()
+) -> io.StringIO:
     """Format records for COPY: tab-separated, ``\\N`` for NULL, special characters escaped."""
     buffer = io.StringIO()
     for record in records:
@@ -43,7 +100,7 @@ def _copy_buffer(columns: list[str], records: Iterable[Mapping[str, Any]]) -> io
             if value is None:
                 values.append("\\N")
             else:
-                s = str(value)
+                s = _to_text(value, is_json=column in json_columns)
                 s = s.replace("\\", "\\\\").replace("\t", "\\t").replace("\n", "\\n").replace("\r", "\\r")
                 values.append(s)
         buffer.write("\t".join(values) + "\n")
@@ -107,10 +164,24 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
     @staticmethod
     def _quote_identifier(name: str) -> str:
         """Quote a PostgreSQL identifier with double quotes."""
-        return f'"{name}"'
+        return '"' + name.replace('"', '""') + '"'
+
+    def _rollback(self) -> None:
+        """End a failed transaction, so the connection can be used again."""
+        conn = self._conn
+        if conn is not None and not conn.closed:
+            conn.rollback()
+
+    def _json_columns(self, cur: Any, table: str, columns: list[str]) -> set[str]:
+        """Return which of ``columns`` have a JSON type."""
+        cur.execute(f"SELECT {', '.join(map(self._quote_identifier, columns))} FROM {table} LIMIT 0")
+        return {name for name, column in zip(columns, cur.description) if column[1] in _JSON_OIDS}
 
     def fetch_rows(self, query: str, params: Any = None) -> Iterator[dict]:
-        """Stream rows from a query as dictionaries.
+        """Yield rows from a query as dictionaries.
+
+        All rows are loaded before the first one is returned, and the
+        transaction is committed. Use :meth:`stream_records` for large results.
 
         Parameters use ``%s`` placeholders. Pass a tuple or dict.
         """
@@ -120,13 +191,16 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 conn = self._get_conn()
                 with conn.cursor() as cur:
                     cur.execute(query, params)
-                    if cur.description is None:
-                        return []
-                    cols = [d[0] for d in cur.description]
-                    return [dict(zip(cols, row)) for row in cur.fetchall()]
+                    rows = []
+                    if cur.description is not None:
+                        cols = [d[0] for d in cur.description]
+                        rows = [dict(zip(cols, row)) for row in cur.fetchall()]
+                conn.commit()
+                return rows
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
+                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.fetch_rows") from exc
 
         rows = run_operation_sync(
@@ -138,6 +212,49 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             retry_if=_is_connection_error,
         )
         yield from rows
+
+    def stream_records(self, query: str, params: Any = None) -> Iterator[dict]:
+        """Stream rows from a ``SELECT`` as dictionaries, using a server-side cursor.
+
+        Only a few rows are held in memory. Other operations can run on this
+        connector while the rows are read. Parameters work as in :meth:`fetch_rows`.
+        """
+
+        def open_cursor() -> Any:
+            try:
+                conn = self._get_conn()
+                # WITH HOLD keeps the cursor open after the transaction ends.
+                cur = conn.cursor(name=f"multids_{uuid.uuid4().hex}", withhold=True)
+                cur.execute(query, params)
+                conn.commit()
+                return cur
+            except ConnectorDependencyError:
+                raise
+            except Exception as exc:
+                self._rollback()
+                raise map_postgres_error(exc, operation="postgres.stream_records") from exc
+
+        cur = run_operation_sync(
+            open_cursor,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="postgres.stream_records",
+            telemetry=self.telemetry,
+            retry_if=_is_connection_error,
+        )
+        try:
+            while rows := cur.fetchmany(_PREFETCH_ROWS):
+                cols = [d[0] for d in cur.description]
+                cur.connection.commit()
+                for row in rows:
+                    yield dict(zip(cols, row))
+        except Exception as exc:
+            self._rollback()
+            raise map_postgres_error(exc, operation="postgres.stream_records") from exc
+        finally:
+            if not cur.connection.closed:
+                cur.close()
+                cur.connection.commit()
 
     def execute(self, statement: str, params: Any = None) -> WriteResult:
         """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows."""
@@ -153,9 +270,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                conn = self._conn
-                if conn is not None and not conn.closed:
-                    conn.rollback()
+                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.execute") from exc
 
         return run_operation_sync(
@@ -173,8 +288,10 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         rows: Iterable[Mapping[str, Any]],
         chunk_size: int = 1000,
     ) -> BulkWriteResult:
-        """Insert mapping rows using COPY for speed."""
-        return self.copy_records_to_table(table, rows)
+        """Insert mapping rows using COPY, in batches of ``chunk_size`` and a single transaction."""
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than zero")
+        return self.copy_records_to_table(table, rows, batch_size=chunk_size)
 
     def copy_records_to_table(
         self,
@@ -182,6 +299,7 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         records: Iterable[Mapping[str, Any]],
         *,
         columns: list[str] | None = None,
+        batch_size: int = 1_000,
     ) -> BulkWriteResult:
         """Bulk-insert records using PostgreSQL's native COPY protocol.
 
@@ -190,33 +308,38 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
         With ``columns``, every record is written with those columns and missing
         fields become ``NULL``. Without it, each record is written with only the
         fields it contains, using one COPY per run of records with the same
-        fields. All records are written in a single transaction.
+        fields. Each COPY holds up to ``batch_size`` records, and all records
+        are written in a single transaction.
         """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
+        reader = BatchReader()
 
         def run() -> int:
-            records_list = [dict(r) for r in records]
-            if not records_list:
-                return 0
-
-            groups = [(columns, records_list)] if columns else group_by_columns(records_list)
-
+            written = 0
+            json_columns: dict[tuple[str, ...], set[str]] = {}
             try:
                 conn = self._get_conn()
                 with conn.cursor() as cur:
-                    for cols, group in groups:
-                        col_list = ", ".join(cols)
-                        cur.copy_expert(
-                            f"COPY {table} ({col_list}) FROM STDIN WITH (FORMAT text, DELIMITER E'\\t', NULL '\\N')",
-                            _copy_buffer(cols, group),
-                        )
+                    for batch in reader.batches(records, batch_size):
+                        for cols, group in [(columns, batch)] if columns else group_by_columns(batch):
+                            key = tuple(cols)
+                            if key not in json_columns and _has_list(group):
+                                json_columns[key] = self._json_columns(cur, table, cols)
+                            col_list = ", ".join(map(self._quote_identifier, cols))
+                            cur.copy_expert(
+                                f"COPY {table} ({col_list}) FROM STDIN",
+                                _copy_buffer(cols, group, json_columns.get(key, ())),
+                            )
+                        written += len(batch)
                 conn.commit()
-                return len(records_list)
+                return written
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                conn = self._conn
-                if conn is not None and not conn.closed:
-                    conn.rollback()
+                self._rollback()
+                if exc is reader.source_error:
+                    raise
                 raise map_postgres_error(exc, operation="postgres.copy_records_to_table") from exc
 
         # COPY is not idempotent; do not retry (would duplicate rows).
@@ -240,11 +363,10 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
     ) -> BulkWriteResult:
         """Insert mapping records under the backend-neutral record-writer contract.
 
-        Uses COPY via :meth:`copy_records_to_table` for performance.
+        Uses COPY via :meth:`copy_records_to_table` for performance. All
+        batches are written in a single transaction.
         """
-        if batch_size <= 0:
-            raise ValueError("batch_size must be greater than zero")
-        return self.copy_records_to_table(target, records)
+        return self.copy_records_to_table(target, records, batch_size=batch_size)
 
     def close(self) -> None:
         if self._conn is not None and not self._conn.closed:
@@ -259,11 +381,12 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 cur.execute("SELECT 1")
             return True
         except Exception:
+            self._rollback()
             return False
 
     def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
-        yield from self.fetch_rows(target, **params)
+        yield from self.stream_records(target, **params)
 
     def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
         """Write a single record to ``target`` table."""
@@ -352,15 +475,17 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
                 conn = self._get_conn()
                 with conn.cursor() as cur:
                     for cols, rows in groups:
-                        cur.executemany(_build_insert(cols), [tuple(row[col] for col in cols) for row in rows])
+                        json_columns = self._json_columns(cur, target, cols) if _has_list(rows) else set()
+                        cur.executemany(
+                            _build_insert(cols),
+                            [tuple(_upsert_param(row[col], col in json_columns) for col in cols) for row in rows],
+                        )
                         written += cur.rowcount or 0
                 conn.commit()
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                conn = self._conn
-                if conn is not None and not conn.closed:
-                    conn.rollback()
+                self._rollback()
                 raise map_postgres_error(exc, operation="postgres.upsert") from exc
             return BulkWriteResult(items_written=written)
 

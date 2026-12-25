@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterator, Dict, Iterable, List, Mapping, Optional, Sequence
+from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, SchemaField, WriteResult
 from ..error_mapping import map_pyodbc_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
-from ..reliability import RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, split_table_name
+from ..reliability import BatchTimeout, RetryConfig, run_operation
+from ..schema import group_by_columns, map_sql_type, rows_by_columns, split_table_name, to_sql_param
 from ..telemetry import Telemetry
 
 _BACKEND = "mssql"
@@ -51,7 +51,8 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         self._port = port
         self._database = database
         self._loop = loop
-        self._pool = None
+        self._pool: Any = None
+        self._pool_lock = asyncio.Lock()
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
 
@@ -106,6 +107,13 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         )
         self._pool = pool
 
+    async def _ensure_pool(self) -> None:
+        """Create the pool once, also when several operations start together."""
+        if self._pool is None:
+            async with self._pool_lock:
+                if self._pool is None:
+                    await self.connect_pool()
+
     async def close(self) -> None:
         if self._pool is not None:
             self._pool.close()
@@ -115,8 +123,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
     async def ping(self) -> bool:
         """Check connection by running a simple query."""
         try:
-            if self._pool is None:
-                await self.connect_pool()
+            await self._ensure_pool()
             async with self._pool.acquire() as conn:
                 async with conn.cursor() as cur:
                     await cur.execute("SELECT 1")
@@ -125,8 +132,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
             return False
 
     async def execute(self, sql: str, params: Optional[Sequence[Any]] = None) -> WriteResult:
-        if self._pool is None:
-            await self.connect_pool()
+        await self._ensure_pool()
 
         async def run() -> WriteResult:
             try:
@@ -155,8 +161,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         return await self.execute(statement, params)
 
     async def fetch_rows(self, sql: str, params: Optional[Sequence[Any]] = None) -> List[Dict[str, Any]]:
-        if self._pool is None:
-            await self.connect_pool()
+        await self._ensure_pool()
 
         async def run() -> List[Dict[str, Any]]:
             try:
@@ -185,8 +190,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         )
 
     async def fetch_iter(self, sql: str, params: Optional[Sequence[Any]] = None) -> AsyncIterator[Dict[str, Any]]:
-        if self._pool is None:
-            await self.connect_pool()
+        await self._ensure_pool()
         try:
             async with self._pool.acquire() as conn:
                 async with conn.cursor() as cur:
@@ -211,56 +215,74 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
         Note: For very large bulk loads consider using bcp / BULK INSERT or SSIS outside of Python.
         """
-        await self._insert_groups(table, [(columns, rows)], batch_size)
+        await self._insert_batches(table, rows, batch_size, lambda batch: [(columns, batch)])
 
-    async def _insert_groups(
-        self, table: str, groups: Sequence[tuple[Sequence[str], Sequence[Sequence[Any]]]], batch_size: int
-    ) -> None:
-        """Insert ``(columns, rows)`` groups in a single transaction."""
-        if self._pool is None:
-            await self.connect_pool()
+    async def _insert_batches(
+        self,
+        table: str,
+        records: Iterable[Any] | AsyncIterable[Any],
+        batch_size: int,
+        group: Callable[[list[Any]], Iterable[tuple[Sequence[str], Sequence[Sequence[Any]]]]],
+    ) -> int:
+        """Insert records in batches and a single transaction. The timeout applies to each batch.
 
-        async def run() -> None:
-            try:
-                async with self._pool.acquire() as conn:
-                    async with conn.cursor() as cur:
-                        for columns, rows in groups:
-                            placeholders = ",".join(["?" for _ in columns])
-                            cols = ",".join(columns)
-                            sql = f"INSERT INTO {table} ({cols}) VALUES ({placeholders})"
-                            for i in range(0, len(rows), batch_size):
-                                await cur.executemany(sql, rows[i : i + batch_size])
-            except ConnectorDependencyError:
-                raise
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise map_pyodbc_error(exc, operation="mssql.bulk_insert") from exc
+        ``group`` splits a batch into ``(columns, rows)`` pairs.
+        """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
+        operation = "mssql.bulk_insert"
+        await self._ensure_pool()
+
+        async def run() -> int:
+            written = 0
+            async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
+                try:
+                    async with self._pool.acquire() as conn:
+                        async with conn.cursor() as cur:
+                            async for batch in timeout.batches(records, batch_size):
+                                for columns, rows in group(batch):
+                                    placeholders = ",".join("?" for _ in columns)
+                                    sql = f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})"
+                                    await cur.executemany(
+                                        sql, [tuple(to_sql_param(value) for value in row) for row in rows]
+                                    )
+                                written += len(batch)
+                except ConnectorDependencyError:
+                    raise
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if exc is timeout.source_error:
+                        raise
+                    raise map_pyodbc_error(exc, operation=operation) from exc
+            return written
 
         # Bulk inserts are not idempotent; do not retry (would duplicate rows).
-        await run_operation(
+        return await run_operation(
             run,
             config=self.retry_config,
             backend=_BACKEND,
-            operation_name="mssql.bulk_insert",
+            operation_name=operation,
             telemetry=self.telemetry,
             resource=table,
             retry=False,
+            enforce_timeout=False,
         )
 
     async def write_records(
-        self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
+        self,
+        target: str,
+        records: Iterable[Mapping[str, Any]] | AsyncIterable[Mapping[str, Any]],
+        *,
+        batch_size: int = 1_000,
     ) -> BulkWriteResult:
-        """Insert mapping records, writing each one with only the fields it contains."""
-        rows = [dict(record) for record in records]
-        if not rows:
-            return BulkWriteResult(items_written=0)
-        groups = [
-            (columns, [tuple(row[column] for column in columns) for row in group])
-            for columns, group in group_by_columns(rows)
-        ]
-        await self._insert_groups(target, groups, batch_size)
-        return BulkWriteResult(items_written=len(rows))
+        """Insert mapping records, writing each one with only the fields it contains.
+
+        Records are sent in batches of ``batch_size``, all in a single
+        transaction. Only one batch is held in memory.
+        """
+        written = await self._insert_batches(target, records, batch_size, rows_by_columns)
+        return BulkWriteResult(items_written=written)
 
     async def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
@@ -282,7 +304,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
         """Delete the record identified by ``id`` from ``target``."""
         where = kwargs.pop("where", "id = ?")
         params = kwargs.pop("params", (id,))
-        await self.execute(f"DELETE FROM {target} WHERE {where}", *params)
+        await self.execute(f"DELETE FROM {target} WHERE {where}", params)
         return WriteResult(items_written=1)
 
     async def upsert(  # noqa: C901
@@ -328,8 +350,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
 
         async def run() -> None:  # noqa: C901
             nonlocal written
-            if self._pool is None:
-                await self.connect_pool()
+            await self._ensure_pool()
             try:
                 async with self._pool.acquire() as conn:
                     async with conn.cursor() as cur:
@@ -348,6 +369,7 @@ class MSSQLConnector(AsyncConnectorContext, Connector):
                             insert_placeholders = ", ".join("?" for _ in cols)
 
                             for record in rows:
+                                record = {column: to_sql_param(value) for column, value in record.items()}
                                 values = [record[c] for c in cols]
                                 if insert_only:
                                     # Just attempt insert; pyodbc will raise on conflict.

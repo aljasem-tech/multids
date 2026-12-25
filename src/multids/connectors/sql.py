@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from itertools import chain, islice
 from typing import Any, AsyncIterator, Iterable, Mapping, TypeVar
 
 from ..contracts import (
@@ -16,8 +15,8 @@ from ..contracts import (
 from ..error_mapping import map_sqlalchemy_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
-from ..reliability import RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, split_table_name
+from ..reliability import BatchTimeout, RetryConfig, run_operation
+from ..schema import group_by_columns, map_sql_type, split_table_name, to_sql_param
 from ..telemetry import Telemetry
 
 try:
@@ -266,7 +265,8 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
     async def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            await conn.execute(self._insert_statement(table, columns), group)
+            params = [{column: to_sql_param(value) for column, value in record.items()} for record in group]
+            await conn.execute(self._insert_statement(table, columns), params)
 
     async def bulk_insert(
         self,
@@ -282,44 +282,45 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         if chunk_size <= 0:
             raise ValueError("chunk_size must be greater than zero")
 
-        iterator = iter(rows)
-        try:
-            first_row = next(iterator)
-        except StopIteration:
-            return BulkWriteResult(items_written=0)
+        return await self._insert_records(table, rows, chunk_size, "sql.bulk_insert")
 
-        rows_iter = chain([first_row], iterator)
-
-        written = 0
+    async def _insert_records(
+        self,
+        table: str,
+        records: Iterable[Mapping[str, Any]] | AsyncIterator[Mapping[str, Any]],
+        batch_size: int,
+        operation: str,
+    ) -> BulkWriteResult:
+        """Insert records in batches and a single transaction. The timeout applies to each batch."""
 
         async def run() -> int:
-            nonlocal written
             written = 0
-            try:
-                async with self._get_engine().begin() as conn:  # type: ignore
-                    while True:
-                        chunk = list(islice(rows_iter, chunk_size))
-                        if not chunk:
-                            break
-                        await self._insert_batch(conn, table, chunk)
-                        written += len(chunk)
-            except ConnectorDependencyError:
-                raise
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise map_sqlalchemy_error(exc, operation="sql.bulk_insert") from exc
+            async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
+                try:
+                    async with self._get_engine().begin() as conn:  # type: ignore
+                        async for batch in timeout.batches(records, batch_size):
+                            await self._insert_batch(conn, table, batch)
+                            written += len(batch)
+                except ConnectorDependencyError:
+                    raise
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if exc is timeout.source_error:
+                        raise
+                    raise map_sqlalchemy_error(exc, operation=operation) from exc
             return written
 
-        # Bulk inserts are not idempotent; do not retry (would duplicate rows).
-        await run_operation(
+        # Inserts are not idempotent; do not retry (would duplicate rows).
+        written = await run_operation(
             run,
             config=self.retry_config,
             backend=_BACKEND,
-            operation_name="sql.bulk_insert",
+            operation_name=operation,
             telemetry=self.telemetry,
             resource=table,
             retry=False,
+            enforce_timeout=False,
         )
         return BulkWriteResult(items_written=written)
 
@@ -330,48 +331,15 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         *,
         batch_size: int = 1_000,
     ) -> BulkWriteResult:
-        """Insert mapping records under the backend-neutral record-writer contract."""
+        """Insert mapping records under the backend-neutral record-writer contract.
+
+        Records are sent in batches of ``batch_size``, all in a single
+        transaction. Only one batch is held in memory.
+        """
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than zero")
 
-        written = 0
-        batch: list[dict[str, Any]] = []
-
-        async def run() -> int:
-            nonlocal written, batch
-            written = 0
-            batch = []
-            try:
-                async with self._get_engine().begin() as conn:  # type: ignore
-                    async for record in _aiter(records):
-                        batch.append(dict(record))
-                        if len(batch) >= batch_size:
-                            await self._insert_batch(conn, target, batch)
-                            written += len(batch)
-                            batch = []
-                    if batch:
-                        await self._insert_batch(conn, target, batch)
-                        written += len(batch)
-            except ConnectorDependencyError:
-                raise
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise map_sqlalchemy_error(exc, operation="sql.write_records") from exc
-
-            return written
-
-        # Record inserts are not idempotent; do not retry (would duplicate rows).
-        await run_operation(
-            run,
-            config=self.retry_config,
-            backend=_BACKEND,
-            operation_name="sql.write_records",
-            telemetry=self.telemetry,
-            resource=target,
-            retry=False,
-        )
-        return BulkWriteResult(items_written=written)
+        return await self._insert_records(target, records, batch_size, "sql.write_records")
 
     async def close(self) -> None:
         if self._engine is not None:
@@ -516,7 +484,12 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
                     )
             return sql
 
-        statements = [(_build_sql(cols), dict(row)) for cols, rows in group_by_columns(records_list) for row in rows]
+        statements = [
+            (sql, {column: to_sql_param(value) for column, value in row.items()})
+            for cols, rows in group_by_columns(records_list)
+            for sql in [_build_sql(cols)]
+            for row in rows
+        ]
 
         async def run() -> BulkWriteResult:
             engine = self._get_engine()

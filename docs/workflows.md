@@ -95,6 +95,55 @@ async def index_rows(batch):
 summary = await copy_records(json_lines(), index_rows, batch_size=500)
 ```
 
+## Transfer a table and resume after a failure
+
+`transfer` reads records from one connector and writes them to another. It converts values to the destination's column
+types, writes in batches, and saves its position after each batch.
+
+```python
+from multids import transfer
+
+result = await transfer(
+    mysql,
+    postgres,
+    source_target="SELECT * FROM orders ORDER BY id",
+    destination_target="orders",
+    batch_size=1_000,
+    checkpoint_path="orders.checkpoint.json",
+    resume=True,
+    write_mode="upsert",
+)
+print(result.records_copied)
+```
+
+If the process stops, run the same code again. Three things together make sure that no record is lost or duplicated:
+
+- **`ORDER BY` a unique column.** A resumed transfer skips records by position, so the order must not change.
+- **`resume=True` with a `checkpoint_path`.** Without `resume=True`, the transfer starts again and deletes the checkpoint.
+- **`write_mode="upsert"` with a primary key on the destination.** The process can stop after a batch was committed but
+  before the checkpoint was saved. That batch is written again on resume, and an upsert makes this harmless. For another
+  key, pass `destination_kwargs={"conflict_columns": ["order_no"]}`.
+
+A damaged checkpoint file raises `ValueError` instead of silently starting again.
+
+### How values are converted
+
+- Exact decimals stay exact. Values that would lose data, such as `3.7` for an integer column, are passed on unchanged,
+  so the database decides whether to accept them.
+- Dates and times are converted to UTC when only one side stores a UTC offset. A time without an offset is taken as UTC.
+- JSON columns accept dictionaries and lists. MySQL, SQL Server and async PostgreSQL return JSON as text; sync
+  PostgreSQL returns Python objects.
+
+## Large writes
+
+`write_records`, `bulk_write` and `bulk_insert` read their input in batches, so a generator with millions of records
+does not have to fit in memory. The SQL connectors write all batches of one call in a **single transaction**: a failure
+leaves none of them in the table. The connector's `timeout` applies to each batch, not to the whole write.
+
+A very large transaction can strain the database. To commit after every batch instead, use `transfer` or `copy_records`.
+
+`upsert` loads all of its input into memory; use `transfer(..., write_mode="upsert")` for large inputs.
+
 ## Failures, cancellation, and checkpoints
 
 The helpers propagate exceptions and `asyncio.CancelledError`; they do not silently retry or swallow a failed

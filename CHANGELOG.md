@@ -7,6 +7,33 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Resume without duplicates:** `transfer()` and `stream_transfer()` accept `write_mode="upsert"`. A batch that was committed just before a crash is then written again harmlessly on resume.
+- **Streaming reads from PostgreSQL:** `stream_records()`, async and sync, reads with a server-side cursor. `read()` and `transfer()` use it, so large results no longer have to fit in memory.
+- JSON columns accept dictionaries and lists on every SQL connector, and lists also work for PostgreSQL arrays.
+
+### Changed
+
+- **Large writes use bounded memory:** `write_records()` and `bulk_insert()` on PostgreSQL and SQL Server now honour `batch_size`/`chunk_size` instead of loading all input first. All batches still share one transaction.
+- The timeout of async bulk writes now applies to each batch instead of the whole write, so large inputs no longer fail after 30 seconds.
+- `transfer()` without `resume=True` deletes an existing checkpoint file, and a damaged checkpoint raises `ValueError`. Previously the transfer silently started again from the first record.
+- Errors raised by the caller's own record source are no longer wrapped in a `ConnectorError` by the SQL connectors.
+- Sync PostgreSQL `write_records()` and `bulk_insert()` quote column names, like the async connector. Reserved words now work, but names must match the case used in the database.
+- The Athena connector is labelled experimental, because it is not tested against AWS in CI.
+
+### Fixed
+
+- **Sync PostgreSQL value handling:** bytes, dictionaries, lists and enums were converted with `str()` and rejected, or stored wrongly in text columns.
+- **Sync PostgreSQL lost writes:** rows written through `fetch_rows("INSERT ... RETURNING ...")` were never committed. The same is fixed for `INSERT ... OUTPUT` on sync SQL Server.
+- **Sync PostgreSQL and SQL Server:** a failed query no longer makes the following ones fail.
+- **Type conversion in transfers:** dates were converted to text and rejected by PostgreSQL, binary values from sync PostgreSQL were stored as `<memory at ...>`, decimals given as text lost digits, fractions were cut off for integer columns, and unknown boolean words became `False`.
+- **Checkpoints:** the file is now replaced atomically, so a crash while saving cannot damage it.
+- **Concurrent transfers:** after an error, other batches no longer keep writing in the background.
+- Async PostgreSQL accepts `schema.table` names in bulk writes.
+- MySQL errors about invalid values are reported as `ConnectorDataError` instead of `ConnectorConnectionError`, so they are no longer retried.
+- Async PostgreSQL and SQL Server no longer open several pools when their first operations start at the same time.
+
 ## [1.3.0] - 2026-12-25
 
 ### Added

@@ -27,6 +27,8 @@ class AthenaConnector(AsyncConnectorContext, Connector):
     """
     Async helper for running Athena queries and streaming results.
 
+    Experimental: tested with a fake client only, not against AWS.
+
     Minimal, pragmatic implementation that uses `aioboto3` when available.
     Features:
     - start_query: start an Athena query and return execution id

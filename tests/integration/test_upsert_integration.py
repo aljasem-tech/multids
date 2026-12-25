@@ -8,55 +8,16 @@ drops its own uniquely-named table.
 
 from __future__ import annotations
 
-import inspect
-import os
 import uuid
 from typing import Any
 
 import pytest
+from sql_backends import connect, resolve
 
 from multids.errors import ConnectorError
 from multids.workflows import transfer
 
 pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
-
-
-def _connect(backend: str) -> Any:
-    """Create the connector for ``backend``, or skip when it is not configured."""
-    name, _, mode = backend.partition("-")
-    variable = {"postgres": "MULTIDS_POSTGRES_URL", "mysql": "MULTIDS_MYSQL_URL", "mssql": "MULTIDS_MSSQL_DSN"}[name]
-    address = os.environ.get(variable)
-    if not address:
-        pytest.skip(f"Set {variable} to run {name} write integration tests")
-
-    if backend == "postgres-async":
-        from multids.connectors.postgres import PostgreSQLConnector
-
-        return PostgreSQLConnector(address)
-    if backend == "postgres-sync":
-        from multids.connectors.sync.postgres import SyncPostgreSQLConnector
-
-        return SyncPostgreSQLConnector(address)
-    if backend == "mysql-async":
-        from multids.connectors.sql import MySQLConnector
-
-        return MySQLConnector(address)
-    if backend == "mysql-sync":
-        pytest.importorskip("pymysql")
-        from multids.connectors.sync.sql import SyncMySQLConnector
-
-        return SyncMySQLConnector(address.replace("+asyncmy", "+pymysql"))
-    if backend == "mssql-async":
-        from multids.connectors.mssql import MSSQLConnector
-
-        return MSSQLConnector(dsn=address)
-    from multids.connectors.sync.mssql import SyncMSSQLConnector
-
-    return SyncMSSQLConnector(dsn=address)
-
-
-async def _resolve(value: Any) -> Any:
-    return await value if inspect.isawaitable(value) else value
 
 
 class Table:
@@ -67,14 +28,14 @@ class Table:
         self.name = f"multids_it_{uuid.uuid4().hex[:12]}"
 
     async def create(self, columns: str) -> None:
-        await _resolve(self.connector.execute(f"CREATE TABLE {self.name} ({columns})"))
+        await resolve(self.connector.execute(f"CREATE TABLE {self.name} ({columns})"))
 
     async def upsert(self, records: list[dict[str, Any]], **kwargs: Any) -> int:
-        result = await _resolve(self.connector.upsert(self.name, records, **kwargs))
+        result = await resolve(self.connector.upsert(self.name, records, **kwargs))
         return result.items_written
 
     async def insert(self, records: list[dict[str, Any]], **kwargs: Any) -> int:
-        result = await _resolve(self.connector.write_records(self.name, records, **kwargs))
+        result = await resolve(self.connector.write_records(self.name, records, **kwargs))
         return result.items_written
 
     async def rows(self, columns: str = "id, name, qty") -> list[tuple[Any, ...]]:
@@ -82,14 +43,14 @@ class Table:
         if hasattr(found, "__aiter__"):
             rows = [row async for row in found]
         else:
-            rows = list(await _resolve(found))
+            rows = list(await resolve(found))
         return [tuple(row.values()) for row in rows]
 
     async def drop(self) -> None:
         try:
-            await _resolve(self.connector.execute(f"DROP TABLE IF EXISTS {self.name}"))
+            await resolve(self.connector.execute(f"DROP TABLE IF EXISTS {self.name}"))
         finally:
-            await _resolve(self.connector.close())
+            await resolve(self.connector.close())
 
 
 BACKENDS = ["postgres-async", "postgres-sync", "mysql-async", "mysql-sync", "mssql-async", "mssql-sync"]
@@ -100,11 +61,11 @@ all_backends = pytest.mark.parametrize("backend", BACKENDS)
 
 @all_backends
 async def test_discover_schema_reports_fields_and_primary_key(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("a INT NOT NULL, b INT NOT NULL, note VARCHAR(50) NULL, PRIMARY KEY (a, b)")
 
-        schema = await _resolve(table.connector.discover_schema(table.name))
+        schema = await resolve(table.connector.discover_schema(table.name))
 
         assert [(f.name, f.multids_type, f.nullable, f.primary_key) for f in schema.fields] == [
             ("a", "integer", False, True),
@@ -118,7 +79,7 @@ async def test_discover_schema_reports_fields_and_primary_key(backend):
 
 @pytest.mark.parametrize("backend", [b for b in BACKENDS if b.endswith("-async")])
 async def test_transfer_converts_values_to_the_discovered_types(backend):
-    source, destination = Table(_connect(backend)), Table(_connect(backend))
+    source, destination = Table(connect(backend)), Table(connect(backend))
     try:
         await source.create("id INT PRIMARY KEY, name VARCHAR(50) NULL, qty VARCHAR(10) NULL")
         await destination.create(ITEM_COLUMNS)
@@ -141,7 +102,7 @@ async def test_transfer_converts_values_to_the_discovered_types(backend):
 @all_backends
 @pytest.mark.parametrize("mode", ["insert_or_update", "replace"])
 async def test_upsert_inserts_new_and_updates_existing_rows(backend, mode):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
         assert await table.upsert([{"id": 1, "name": "old", "qty": 1}]) == 1
@@ -158,7 +119,7 @@ async def test_upsert_inserts_new_and_updates_existing_rows(backend, mode):
 
 @all_backends
 async def test_upsert_keeps_columns_that_are_not_supplied(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
         await table.upsert([{"id": 1, "name": "keep", "qty": 1}])
@@ -172,7 +133,7 @@ async def test_upsert_keeps_columns_that_are_not_supplied(backend):
 
 @all_backends
 async def test_upsert_writes_only_the_fields_each_record_contains(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
         await table.upsert([{"id": 1, "name": "one", "qty": 1}, {"id": 2, "name": "two", "qty": 2}])
@@ -194,7 +155,7 @@ async def test_upsert_writes_only_the_fields_each_record_contains(backend):
 
 @all_backends
 async def test_upsert_with_mixed_fields_writes_nothing_when_one_fails(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("id INT PRIMARY KEY, name VARCHAR(50) NOT NULL, qty INT NULL")
 
@@ -208,7 +169,7 @@ async def test_upsert_with_mixed_fields_writes_nothing_when_one_fails(backend):
 
 @all_backends
 async def test_upsert_ignore_leaves_existing_rows_alone(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
         await table.upsert([{"id": 1, "name": "old", "qty": 1}])
@@ -225,7 +186,7 @@ async def test_upsert_ignore_leaves_existing_rows_alone(backend):
 
 @all_backends
 async def test_upsert_skip_only_fills_missing_values(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
         await table.upsert([{"id": 1, "name": "old", "qty": None}])
@@ -241,7 +202,7 @@ async def test_upsert_skip_only_fills_missing_values(backend):
 
 @all_backends
 async def test_upsert_with_explicit_conflict_columns(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("code VARCHAR(20) NOT NULL UNIQUE, name VARCHAR(50) NULL, qty INT NULL")
         await table.upsert([{"code": "a", "name": "old", "qty": 1}], conflict_columns=["code"])
@@ -255,7 +216,7 @@ async def test_upsert_with_explicit_conflict_columns(backend):
 
 @all_backends
 async def test_upsert_when_every_column_is_part_of_the_key(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("a INT NOT NULL, b INT NOT NULL, PRIMARY KEY (a, b)")
         await table.upsert([{"a": 1, "b": 1}])
@@ -269,7 +230,7 @@ async def test_upsert_when_every_column_is_part_of_the_key(backend):
 
 @all_backends
 async def test_upsert_failure_raises_connector_error_and_writes_nothing(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("id INT PRIMARY KEY, name VARCHAR(50) NOT NULL")
 
@@ -284,7 +245,7 @@ async def test_upsert_failure_raises_connector_error_and_writes_nothing(backend)
 @all_backends
 @pytest.mark.parametrize("batch_size", [2, 1000])
 async def test_insert_writes_only_the_fields_each_record_contains(backend, batch_size):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("id INT PRIMARY KEY, name VARCHAR(50) NULL, qty INT DEFAULT 7")
 
@@ -313,7 +274,7 @@ async def test_insert_writes_only_the_fields_each_record_contains(backend, batch
 
 @all_backends
 async def test_insert_with_mixed_fields_writes_nothing_when_one_fails(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create(ITEM_COLUMNS)
 
@@ -330,11 +291,11 @@ async def test_insert_with_mixed_fields_writes_nothing_when_one_fails(backend):
 
 @pytest.mark.parametrize("backend", [b for b in BACKENDS if b.startswith("postgres")])
 async def test_copy_with_explicit_columns_writes_null_for_missing_fields(backend):
-    table = Table(_connect(backend))
+    table = Table(connect(backend))
     try:
         await table.create("id INT PRIMARY KEY, name VARCHAR(50) NULL, qty INT DEFAULT 7")
 
-        await _resolve(
+        await resolve(
             table.connector.copy_records_to_table(
                 table.name, [{"id": 1, "name": "one"}, {"id": 2, "qty": 2}], columns=["id", "qty"]
             )

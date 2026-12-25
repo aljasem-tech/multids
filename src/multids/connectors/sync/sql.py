@@ -1,4 +1,3 @@
-from itertools import chain, islice
 from typing import Any, Iterable, Iterator, Mapping
 
 try:
@@ -21,8 +20,8 @@ from ...contracts import (
 from ...error_mapping import map_sqlalchemy_error
 from ...errors import ConnectorConnectionError, ConnectorDependencyError
 from ...interfaces import SyncConnector, SyncConnectorContext
-from ...reliability import RetryConfig, run_operation_sync
-from ...schema import group_by_columns, map_sql_type, split_table_name
+from ...reliability import BatchReader, RetryConfig, run_operation_sync
+from ...schema import group_by_columns, map_sql_type, split_table_name, to_sql_param
 from ...telemetry import Telemetry
 
 _BACKEND = "sql"
@@ -199,7 +198,8 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def _insert_batch(self, conn: Any, table: str, records: Iterable[Mapping[str, Any]]) -> None:
         """Insert records on ``conn``, writing each one with only the fields it contains."""
         for columns, group in group_by_columns(records):
-            conn.execute(self._insert_statement(table, columns), group)
+            params = [{column: to_sql_param(value) for column, value in record.items()} for record in group]
+            conn.execute(self._insert_statement(table, columns), params)
 
     def bulk_insert(
         self,
@@ -215,36 +215,35 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
         if chunk_size <= 0:
             raise ValueError("chunk_size must be greater than zero")
 
-        rows_iter = iter(rows)
-        try:
-            first_row = next(rows_iter)
-        except StopIteration:
-            return BulkWriteResult(items_written=0)
+        return self._insert_records(table, rows, chunk_size, "sql.bulk_insert")
 
-        rows_iter = chain([first_row], rows_iter)
+    def _insert_records(
+        self, table: str, records: Iterable[Mapping[str, Any]], batch_size: int, operation: str
+    ) -> BulkWriteResult:
+        """Insert records in batches and a single transaction."""
+        reader = BatchReader()
 
         def run() -> int:
             written = 0
             try:
                 with self._get_engine().begin() as conn:  # type: ignore
-                    while True:
-                        chunk = list(islice(rows_iter, chunk_size))
-                        if not chunk:
-                            break
-                        self._insert_batch(conn, table, chunk)
-                        written += len(chunk)
+                    for batch in reader.batches(records, batch_size):
+                        self._insert_batch(conn, table, batch)
+                        written += len(batch)
             except ConnectorDependencyError:
                 raise
             except Exception as exc:
-                raise map_sqlalchemy_error(exc, operation="sql.bulk_insert") from exc
+                if exc is reader.source_error:
+                    raise
+                raise map_sqlalchemy_error(exc, operation=operation) from exc
             return written
 
-        # Bulk inserts are not idempotent; do not retry (would duplicate rows).
+        # Inserts are not idempotent; do not retry (would duplicate rows).
         written = run_operation_sync(
             run,
             config=self.retry_config,
             backend=_BACKEND,
-            operation_name="sql.bulk_insert",
+            operation_name=operation,
             telemetry=self.telemetry,
             resource=table,
             retry=False,
@@ -254,41 +253,15 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
     def write_records(
         self, target: str, records: Iterable[Mapping[str, Any]], *, batch_size: int = 1_000
     ) -> BulkWriteResult:
-        """Insert mapping records under the backend-neutral record-writer contract."""
+        """Insert mapping records under the backend-neutral record-writer contract.
+
+        Records are sent in batches of ``batch_size``, all in a single
+        transaction. Only one batch is held in memory.
+        """
         if batch_size <= 0:
             raise ValueError("batch_size must be greater than zero")
 
-        def run() -> int:
-            written = 0
-            batch: list[dict[str, Any]] = []
-            try:
-                with self._get_engine().begin() as conn:  # type: ignore
-                    for record in records:
-                        batch.append(dict(record))
-                        if len(batch) >= batch_size:
-                            self._insert_batch(conn, target, batch)
-                            written += len(batch)
-                            batch = []
-                    if batch:
-                        self._insert_batch(conn, target, batch)
-                        written += len(batch)
-            except ConnectorDependencyError:
-                raise
-            except Exception as exc:
-                raise map_sqlalchemy_error(exc, operation="sql.write_records") from exc
-            return written
-
-        # Record inserts are not idempotent; do not retry (would duplicate rows).
-        written = run_operation_sync(
-            run,
-            config=self.retry_config,
-            backend=_BACKEND,
-            operation_name="sql.write_records",
-            telemetry=self.telemetry,
-            resource=target,
-            retry=False,
-        )
-        return BulkWriteResult(items_written=written)
+        return self._insert_records(target, records, batch_size, "sql.write_records")
 
     def close(self) -> None:
         if self._engine is not None:
@@ -425,7 +398,12 @@ class SyncSQLConnectorBase(SyncConnectorContext, SyncConnector):
                     )
             return sql
 
-        statements = [(_build_sql(cols), dict(row)) for cols, rows in group_by_columns(records_list) for row in rows]
+        statements = [
+            (sql, {column: to_sql_param(value) for column, value in row.items()})
+            for cols, rows in group_by_columns(records_list)
+            for sql in [_build_sql(cols)]
+            for row in rows
+        ]
 
         def run() -> BulkWriteResult:
             written = 0

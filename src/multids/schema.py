@@ -10,7 +10,14 @@ across backends instead of being re-implemented per connector.
 
 from __future__ import annotations
 
+import base64
+import json
+import math
+import uuid
 from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from enum import Enum
 from typing import Any, Callable, Iterable, Mapping
 
 from .contracts import SchemaDescription
@@ -78,8 +85,12 @@ _SQL_DATETIME_TYPES = frozenset(
         "timestamp",
         "timestamp without time zone",
         "timestamp with time zone",
+        "timestamptz",
+        "datetimeoffset",
         "date",
         "time",
+        "time without time zone",
+        "time with time zone",
         "year",
         "smalldatetime",
     }
@@ -211,6 +222,14 @@ def group_by_columns(records: Iterable[Mapping[str, Any]]) -> list[tuple[list[st
         else:
             groups.append((list(record), [record]))
     return groups
+
+
+def rows_by_columns(records: Iterable[Mapping[str, Any]]) -> list[tuple[list[str], list[tuple[Any, ...]]]]:
+    """Like :func:`group_by_columns`, but return each record as a tuple of values in column order."""
+    return [
+        (columns, [tuple(record[column] for column in columns) for record in group])
+        for columns, group in group_by_columns(records)
+    ]
 
 
 def split_table_name(target: str, default_schema: str | None = None) -> tuple[str | None, str]:
@@ -467,75 +486,169 @@ def validate_records(
 
 
 # ---------------------------------------------------------------------------
-# Coercion
+# Driver parameters
 # ---------------------------------------------------------------------------
 
 
-def _coerce_to_integer(value: Any) -> Any:
+def _json_default(value: Any) -> Any:
+    if isinstance(value, (datetime, date, time)):
+        return value.isoformat()
+    if isinstance(value, (Decimal, uuid.UUID)):
+        return str(value)
+    if isinstance(value, Enum):
+        return value.value
+    raise TypeError(f"{type(value).__name__} is not JSON serializable")
+
+
+def dump_json(value: Any) -> str:
+    """Serialize a value for a JSON column. Dates become ISO strings; decimals and UUIDs become strings."""
+    return json.dumps(value, ensure_ascii=False, default=_json_default)
+
+
+def to_sql_param(value: Any) -> Any:
+    """Convert a value that SQL drivers do not accept; return every other value unchanged.
+
+    Mappings and lists become JSON text, enums their value, and UUIDs text.
+    """
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, (Mapping, list, tuple)):
+        return dump_json(dict(value) if isinstance(value, Mapping) else value)
+    if isinstance(value, uuid.UUID):
+        return str(value)
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Coercion
+# ---------------------------------------------------------------------------
+
+_TRUE_WORDS = frozenset({"true", "t", "1", "yes", "y", "on"})
+_FALSE_WORDS = frozenset({"false", "f", "0", "no", "n", "off", ""})
+
+#: Native types that store binary floating point rather than exact decimals.
+_FLOAT_TYPES = (
+    frozenset({"float", "double", "real", "double precision", "float4", "float8"}) | _OPENSEARCH_DECIMAL_TYPES
+)
+
+#: Native types that store an instant together with its UTC offset.
+_TIMEZONE_TYPES = frozenset({"timestamp with time zone", "timestamptz", "datetimeoffset"})
+_TIME_TYPES = frozenset({"time", "time without time zone", "time with time zone"})
+
+
+def _native_name(native_type: str | None) -> str:
+    return (native_type or "").partition("(")[0].strip().lower()
+
+
+def _coerce_to_integer(value: Any, native: str, backend: str) -> Any:
     if isinstance(value, bool):
         return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
+    if isinstance(value, (float, Decimal)):
+        # Never drop a fraction silently; the destination reports the mismatch.
+        return int(value) if math.isfinite(value) and value == int(value) else value
     if isinstance(value, str):
         try:
             return int(value.strip())
-        except (ValueError, TypeError):
+        except ValueError:
             return value
     return value
 
 
-def _coerce_to_decimal(value: Any) -> Any:
+def _coerce_to_decimal(value: Any, native: str, backend: str) -> Any:
+    try:
+        if native in _FLOAT_TYPES or backend == "opensearch":
+            return float(value) if isinstance(value, (bool, int, float, Decimal, str)) else value
+        if isinstance(value, bool):
+            return int(value)
+        # Exact types: go through Decimal, because float would lose digits.
+        return Decimal(value.strip()) if isinstance(value, str) else value
+    except (ValueError, OverflowError, InvalidOperation):
+        return value
+
+
+def _coerce_to_boolean(value: Any, native: str, backend: str) -> Any:
     if isinstance(value, bool):
-        return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
+        return value
+    if isinstance(value, (int, float, Decimal)):
+        return bool(value) if value in (0, 1) else value
     if isinstance(value, str):
+        word = value.strip().lower()
+        return True if word in _TRUE_WORDS else False if word in _FALSE_WORDS else value
+    if value in (b"\x00", b"\x01"):  # MySQL returns BIT(1) as bytes.
+        return value == b"\x01"
+    return value
+
+
+def _coerce_to_string(value: Any, native: str, backend: str) -> Any:
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, str):
+        return value
+    if native and native not in _SQL_STRING_TYPES and native not in _OPENSEARCH_STRING_TYPES:
+        # "string" is also the fallback for types multids does not know, such as
+        # arrays, intervals and UUIDs. The driver handles those values better.
+        return value
+    if isinstance(value, (bytes, bytearray, memoryview)):
         try:
-            return float(value.strip())
-        except (ValueError, TypeError):
+            return bytes(value).decode("utf-8")
+        except UnicodeDecodeError:
+            return value
+    if isinstance(value, (dict, list)):
+        return dump_json(value)
+    return str(value)
+
+
+def _parse_temporal(value: str, native: str) -> Any:
+    try:
+        if native in _TIME_TYPES:
+            return time.fromisoformat(value.strip())
+        return datetime.fromisoformat(value.strip())
+    except ValueError:
+        return value
+
+
+def _coerce_to_datetime(value: Any, native: str, backend: str) -> Any:  # noqa: C901
+    if backend == "opensearch":
+        return value.isoformat() if isinstance(value, (date, time)) else value
+    if native == "year":
+        return value
+    if isinstance(value, str):
+        value = _parse_temporal(value, native)
+    if native in _TIME_TYPES:
+        if isinstance(value, timedelta) and timedelta(0) <= value < timedelta(days=1):
+            return (datetime.min + value).time()  # MySQL returns TIME as timedelta.
+        return value
+    if native == "date":
+        return value.date() if isinstance(value, datetime) and value.time() == time(0) else value
+    if isinstance(value, date) and not isinstance(value, datetime):
+        value = datetime(value.year, value.month, value.day)
+    if isinstance(value, datetime) and native:
+        # Values without an offset are taken as UTC, so the result does not depend on the local time zone.
+        if native in _TIMEZONE_TYPES:
+            return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+    return value
+
+
+def _coerce_to_json(value: Any, native: str, backend: str) -> Any:
+    if isinstance(value, str) and backend == "opensearch":
+        # SQL drivers return JSON columns as text; OpenSearch needs the object.
+        try:
+            return json.loads(value)
+        except ValueError:
             return value
     return value
 
 
-def _coerce_to_boolean(value: Any) -> Any:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        return value.strip().lower() in ("true", "1", "yes", "on")
-    return value
+def _coerce_to_bytes(value: Any, native: str, backend: str) -> Any:
+    data = bytes(value) if isinstance(value, (bytes, bytearray, memoryview)) else str(value).encode("utf-8")
+    if backend == "opensearch":
+        # A string is expected to be Base64 already.
+        return value if isinstance(value, str) else base64.b64encode(data).decode("ascii")
+    return data
 
 
-def _coerce_to_string(value: Any) -> Any:
-    if isinstance(value, str):
-        return value
-    return str(value)
-
-
-def _coerce_to_datetime(value: Any) -> Any:
-    if isinstance(value, str):
-        return value
-    return str(value)
-
-
-def _coerce_to_json(value: Any) -> Any:
-    if isinstance(value, (dict, list, str, int, float, bool)) or value is None:
-        return value
-    return str(value)
-
-
-def _coerce_to_bytes(value: Any) -> Any:
-    if isinstance(value, (bytes, bytearray)):
-        return bytes(value)
-    if isinstance(value, str):
-        return value.encode("utf-8")
-    return bytes(str(value), "utf-8")
-
-
-_COERCERS: dict[str, Callable[[Any], Any]] = {
+_COERCERS: dict[str, Callable[[Any, str, str], Any]] = {
     "integer": _coerce_to_integer,
     "decimal": _coerce_to_decimal,
     "boolean": _coerce_to_boolean,
@@ -546,18 +659,19 @@ _COERCERS: dict[str, Callable[[Any], Any]] = {
 }
 
 
-def _coerce_value(multids_type: str, value: Any) -> Any:
+def _coerce_value(multids_type: str, value: Any, *, native_type: str | None = None, backend: str = "") -> Any:
     """Coerce a single value to the given multids type.
 
-    Returns the value unchanged if it already matches or cannot be coerced.
-    Never raises; coercion failures fall back to the original value.
+    ``native_type`` and ``backend`` describe the destination column more exactly.
+    Returns the value unchanged if it already matches or cannot be converted
+    without losing data. Never raises.
     """
     if value is None:
         return None
     coercer = _COERCERS.get(multids_type)
     if coercer is None:
         return value
-    return coercer(value)
+    return coercer(value, _native_name(native_type), backend)
 
 
 def coerce_record(
@@ -581,13 +695,12 @@ def coerce_record(
         return dict(record)
 
     coerced: dict[str, Any] = {}
-    type_by_field = {f.name: f.multids_type for f in schema.fields}
+    fields = {f.name: f for f in schema.fields}
     for key, value in record.items():
-        multids_type = type_by_field.get(key)
-        if multids_type is not None:
-            coerced[key] = _coerce_value(multids_type, value)
-        else:
-            coerced[key] = value
+        field = fields.get(key)
+        if field is not None:
+            value = _coerce_value(field.multids_type, value, native_type=field.type, backend=schema.backend)
+        coerced[key] = value
     return coerced
 
 

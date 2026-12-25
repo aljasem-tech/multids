@@ -40,11 +40,14 @@ jobs:
           else
             pip install -e .[local,s3,opensearch,mysql,postgres,${{ matrix.extras }}]
           fi
-          pip install pytest pytest-asyncio
+          pip install pytest pytest-asyncio pytest-cov
 
-      - name: Run tests
+      - name: Check that poetry.lock matches pyproject.toml
+        run: poetry check --lock
+
+      - name: Run tests with coverage
         run: |
-          pytest -q
+          pytest -q --cov --cov-report=term
 
       - name: Validate documentation examples
         run: python tools/validate_docs.py

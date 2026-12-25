@@ -7,8 +7,8 @@ from ..contracts import BulkWriteResult, Capabilities, SchemaDescription, Schema
 from ..error_mapping import map_postgres_error
 from ..errors import ConnectorConnectionError, ConnectorDependencyError
 from ..interfaces import AsyncConnectorContext, Connector
-from ..reliability import RetryConfig, run_operation
-from ..schema import group_by_columns, map_sql_type, split_table_name
+from ..reliability import BatchTimeout, RetryConfig, run_operation
+from ..schema import dump_json, group_by_columns, map_sql_type, split_table_name
 from ..telemetry import Telemetry
 
 try:
@@ -17,6 +17,7 @@ except ImportError:  # pragma: no cover - exercised in minimal installations
     asyncpg = None
 
 _BACKEND = "postgres"
+_PREFETCH_ROWS = 1_000
 
 
 def _is_connection_error(exc: Exception) -> bool:
@@ -31,6 +32,28 @@ async def _aiter(records: Iterable[Any] | AsyncIterator[Any]) -> AsyncIterator[A
     else:
         for record in records:  # type: ignore[union-attr]
             yield record
+
+
+def _encode_json(value: Any) -> bytes:
+    """Encode a JSON parameter. A string is sent as it is, because it already holds JSON text."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    return (value if isinstance(value, str) else dump_json(value)).encode("utf-8")
+
+
+async def _init_connection(conn: Any) -> None:
+    """Accept mappings and lists for JSON columns. Reading them still returns text."""
+    await conn.set_type_codec(
+        "json", schema="pg_catalog", format="binary", encoder=_encode_json, decoder=lambda data: bytes(data).decode()
+    )
+    await conn.set_type_codec(
+        "jsonb",
+        schema="pg_catalog",
+        format="binary",
+        # The binary format of jsonb starts with a version byte.
+        encoder=lambda value: b"\x01" + _encode_json(value),
+        decoder=lambda data: bytes(data)[1:].decode(),
+    )
 
 
 def _affected_rows(result: str) -> int:
@@ -77,6 +100,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
     ):
         self._dsn = dsn
         self._pool: Any = None
+        self._pool_lock = asyncio.Lock()
         self.retry_config = RetryConfig(max_retries, backoff_factor, max_backoff, timeout)
         self.telemetry = telemetry or Telemetry()
 
@@ -96,16 +120,21 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         if self._pool is None:
             if asyncpg is None:
                 raise ConnectorDependencyError("asyncpg is required; install it with `pip install multids[postgres]`")
-            self._pool = await asyncpg.create_pool(self._dsn)
+            async with self._pool_lock:
+                if self._pool is None:
+                    self._pool = await asyncpg.create_pool(self._dsn, init=_init_connection)
         return self._pool
 
     @staticmethod
     def _quote_identifier(name: str) -> str:
         """Quote a PostgreSQL identifier with double quotes."""
-        return f'"{name}"'
+        return '"' + name.replace('"', '""') + '"'
 
     async def fetch_rows(self, query: str, /, **params: Any) -> AsyncIterator[dict]:
-        """Stream rows from a query as dictionaries.
+        """Yield rows from a query as dictionaries.
+
+        All rows are loaded before the first one is returned. Use
+        :meth:`stream_records` for large results.
 
         asyncpg uses ``$1``, ``$2`` ... placeholders. Pass parameters as
         keyword arguments in the same order they appear in the query.
@@ -133,6 +162,43 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         )
         for row in rows:
             yield dict(row)
+
+    async def stream_records(self, query: str, /, **params: Any) -> AsyncIterator[dict]:
+        """Stream rows from a ``SELECT`` as dictionaries, using a server-side cursor.
+
+        Only a few rows are held in memory. A connection stays in use until the
+        iterator is finished or closed. Parameters work as in :meth:`fetch_rows`.
+        """
+
+        async def acquire() -> tuple[Any, Any]:
+            try:
+                pool = await self._get_pool()
+                return pool, await pool.acquire()
+            except ConnectorDependencyError:
+                raise
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                raise map_postgres_error(exc, operation="postgres.stream_records") from exc
+
+        pool, conn = await run_operation(
+            acquire,
+            config=self.retry_config,
+            backend=_BACKEND,
+            operation_name="postgres.stream_records",
+            telemetry=self.telemetry,
+            retry_if=_is_connection_error,
+        )
+        try:
+            async with conn.transaction():
+                async for row in conn.cursor(query, *params.values(), prefetch=_PREFETCH_ROWS):
+                    yield dict(row)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            raise map_postgres_error(exc, operation="postgres.stream_records") from exc
+        finally:
+            await pool.release(conn)
 
     async def execute(self, statement: str, /, **params: Any) -> WriteResult:
         """Execute a statement (INSERT/UPDATE/DELETE/DDL) and report affected rows."""
@@ -168,11 +234,11 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
     ) -> BulkWriteResult:
         """Insert mapping rows using the native COPY protocol for speed.
 
-        Falls back to a multi-row INSERT if ``copy_records_to_table`` is
-        unavailable. The ``chunk_size`` parameter is accepted for API
-        compatibility but COPY handles all rows in a single operation.
+        Rows are sent in batches of ``chunk_size``, all in a single transaction.
         """
-        return await self.copy_records_to_table(table, rows)
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be greater than zero")
+        return await self.copy_records_to_table(table, rows, batch_size=chunk_size)
 
     async def copy_records_to_table(
         self,
@@ -180,12 +246,13 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         records: Iterable[Mapping[str, Any]] | AsyncIterator[Mapping[str, Any]],
         *,
         columns: list[str] | None = None,
+        batch_size: int = 1_000,
     ) -> BulkWriteResult:
         """Bulk-insert records using PostgreSQL's native COPY protocol.
 
-        This is the fastest way to load large datasets into PostgreSQL.
-        Records are collected into memory, so for extremely large datasets
-        consider streaming via ``write_records`` with a smaller batch size.
+        This is the fastest way to load large datasets into PostgreSQL. Only
+        one batch is held in memory, and the connector's timeout applies to
+        each batch.
 
         Parameters
         ----------
@@ -199,41 +266,47 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             ``NULL``. If ``None``, each record is written with only the fields
             it contains, using one COPY per run of records with the same
             fields. All records are written in a single transaction.
+        batch_size:
+            Number of records per COPY.
         """
+        if batch_size <= 0:
+            raise ValueError("batch_size must be greater than zero")
+        operation = "postgres.copy_records_to_table"
+        schema_name, table_name = split_table_name(table)
+        # asyncpg's default schema is the connection's search path.
+        location = {"schema_name": schema_name} if schema_name else {}
 
         async def run() -> int:
-            records_list: list[dict] = []
-            async for record in _aiter(records):
-                records_list.append(dict(record))
-            if not records_list:
-                return 0
-
-            groups = [(columns, records_list)] if columns else group_by_columns(records_list)
-
-            try:
-                pool = await self._get_pool()
-                async with pool.acquire() as conn:
-                    async with conn.transaction():
-                        for cols, group in groups:
-                            tuples = [tuple(r.get(col) for col in cols) for r in group]
-                            await conn.copy_records_to_table(table, records=tuples, columns=cols)
-                return len(records_list)
-            except ConnectorDependencyError:
-                raise
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise map_postgres_error(exc, operation="postgres.copy_records_to_table") from exc
+            written = 0
+            async with BatchTimeout(self.retry_config.timeout, operation) as timeout:
+                try:
+                    pool = await self._get_pool()
+                    async with pool.acquire() as conn, conn.transaction():
+                        async for batch in timeout.batches(records, batch_size):
+                            for cols, group in [(columns, batch)] if columns else group_by_columns(batch):
+                                tuples = [tuple(record.get(col) for col in cols) for record in group]
+                                await conn.copy_records_to_table(table_name, records=tuples, columns=cols, **location)
+                            written += len(batch)
+                except ConnectorDependencyError:
+                    raise
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    if exc is timeout.source_error:
+                        raise
+                    raise map_postgres_error(exc, operation=operation) from exc
+            return written
 
         # COPY is not idempotent; do not retry (would duplicate rows).
         written = await run_operation(
             run,
             config=self.retry_config,
             backend=_BACKEND,
-            operation_name="postgres.copy_records_to_table",
+            operation_name=operation,
             telemetry=self.telemetry,
             resource=table,
             retry=False,
+            enforce_timeout=False,
         )
         return BulkWriteResult(items_written=written)
 
@@ -247,12 +320,9 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
         """Insert mapping records under the backend-neutral record-writer contract.
 
         Uses the COPY protocol via :meth:`copy_records_to_table` for
-        performance. The ``batch_size`` parameter is accepted for API
-        compatibility.
+        performance. All batches are written in a single transaction.
         """
-        if batch_size <= 0:
-            raise ValueError("batch_size must be greater than zero")
-        return await self.copy_records_to_table(target, records)
+        return await self.copy_records_to_table(target, records, batch_size=batch_size)
 
     async def close(self) -> None:
         if self._pool is not None:
@@ -271,7 +341,7 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
 
     async def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
-        async for row in self.fetch_rows(target, **params):
+        async for row in self.stream_records(target, **params):
             yield row
 
     async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:

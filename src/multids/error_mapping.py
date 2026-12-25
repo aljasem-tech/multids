@@ -149,8 +149,30 @@ def normalize_backend_error(
     return fallback(f"{backend} {operation} failed")
 
 
+#: MySQL server errors about the connection itself: limits, access, shutdown, lock timeouts and deadlocks.
+_MYSQL_CONNECTION_CODES = frozenset(
+    {1040, 1042, 1043, 1044, 1045, 1049, 1053, 1077, 1079, 1129, 1130, 1152, 1158, 1159, 1160, 1161, 1203, 1205}
+    | {1213, 1226}
+)
+
+
+def _is_mysql_rejection(exc: BaseException) -> bool:
+    """Return True when the MySQL server rejected a statement or value.
+
+    MySQL drivers raise ``OperationalError`` for lost connections, but also for
+    rejected values. Client-side codes, such as lost connections, are 2000-2999.
+    """
+    original = getattr(exc, "orig", None)
+    if type(original).__module__.partition(".")[0] not in {"pymysql", "asyncmy"}:
+        return False
+    code = original.args[0] if original.args else None
+    return isinstance(code, int) and not 2000 <= code < 3000 and code > 0 and code not in _MYSQL_CONNECTION_CODES
+
+
 def map_sqlalchemy_error(exc: BaseException, *, operation: str) -> ConnectorError:
     """Map a SQLAlchemy/DBAPI exception to the multids hierarchy."""
+    if type(getattr(exc, "orig", None)).__name__ == "OperationalError" and _is_mysql_rejection(exc):
+        return ConnectorDataError(f"sql rejected the statement or its values for {operation}")
     return normalize_backend_error(exc, backend="sql", operation=operation)
 
 

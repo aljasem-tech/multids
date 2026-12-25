@@ -8,7 +8,8 @@ import inspect
 import logging
 import time
 from dataclasses import asdict, dataclass
-from typing import Any, Awaitable, Callable, Optional, TypeVar
+from itertools import islice
+from typing import Any, AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Optional, TypeVar
 
 from .errors import ConnectorConnectionError
 from .telemetry import Telemetry
@@ -141,6 +142,85 @@ def retry_sync(
     raise AssertionError("unreachable")  # pragma: no cover
 
 
+class BatchTimeout:
+    """Timeout for a write that consumes its input in batches.
+
+    ``timeout`` limits each batch instead of the whole write, so large inputs
+    do not fail only because they are large. Waiting for the input is not
+    limited. Use it as an async context manager around the whole write, and
+    take the batches from :meth:`batches`.
+    """
+
+    def __init__(self, timeout: float | None, operation_name: str):
+        self._timeout = timeout
+        self._operation_name = operation_name
+        self._scope = asyncio.timeout(timeout)
+        #: Error raised by the input itself. It is the caller's own error and must not be mapped.
+        self.source_error: BaseException | None = None
+
+    async def __aenter__(self) -> BatchTimeout:
+        await self._scope.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            await self._scope.__aexit__(exc_type, exc, tb)
+        except TimeoutError as error:
+            raise ConnectorConnectionError(f"{self._operation_name} timed out after {self._timeout}s") from error
+
+    def _restart(self) -> None:
+        if self._timeout is not None:
+            self._scope.reschedule(asyncio.get_running_loop().time() + self._timeout)
+
+    async def batches(self, records: Iterable[T] | AsyncIterable[T], size: int) -> AsyncIterator[list[T]]:
+        """Yield lists of at most ``size`` records, holding only one of them."""
+        iterator = _iterate(records)
+        done = False
+        while not done:
+            batch: list[T] = []
+            self._scope.reschedule(None)
+            try:
+                while len(batch) < size:
+                    batch.append(await anext(iterator))
+            except StopAsyncIteration:
+                done = True
+            except Exception as exc:
+                self.source_error = exc
+                raise
+            self._restart()
+            if batch:
+                yield batch
+
+
+async def _iterate(records: Iterable[T] | AsyncIterable[T]) -> AsyncIterator[T]:
+    if hasattr(records, "__aiter__"):
+        async for record in records:  # type: ignore[union-attr]
+            yield record
+    else:
+        for record in records:  # type: ignore[union-attr]
+            yield record
+
+
+class BatchReader:
+    """Synchronous counterpart to :class:`BatchTimeout`, without a timeout."""
+
+    def __init__(self) -> None:
+        self.source_error: BaseException | None = None
+
+    def batches(self, records: Iterable[T], size: int) -> Iterator[list[T]]:
+        """Yield lists of at most ``size`` records, holding only one of them."""
+        iterator = iter(records)
+        while True:
+            try:
+                batch = list(islice(iterator, size))
+            except Exception as exc:
+                self.source_error = exc
+                raise
+            if not batch:
+                return
+            yield batch
+
+
 def _emit_retry(
     telemetry: Telemetry,
     backend: str,
@@ -169,12 +249,14 @@ async def run_operation(
     resource: str | None = None,
     retry: bool = True,
     retry_if: Callable[[Exception], bool] | None = None,
+    enforce_timeout: bool = True,
 ) -> T:
     """Run an async operation with unified retry, timeout and telemetry.
 
     This is the single entry point every async connector uses so that
     error/retry/logging behaviour is identical across backends. Non-idempotent
-    operations pass ``retry=False`` to bound them by a timeout only.
+    operations pass ``retry=False`` to bound them by a timeout only. Batched
+    writes also pass ``enforce_timeout=False`` and use :class:`BatchTimeout`.
     """
     telemetry = telemetry or Telemetry()
     telemetry.start(backend, operation_name, resource)
@@ -189,7 +271,8 @@ async def run_operation(
                 on_retry=_emit_retry(telemetry, backend, operation_name, resource),
             )
         else:
-            result = await with_timeout(operation, timeout=config.timeout, operation_name=operation_name)
+            timeout = config.timeout if enforce_timeout else None
+            result = await with_timeout(operation, timeout=timeout, operation_name=operation_name)
     except asyncio.CancelledError:
         raise
     except BaseException as exc:

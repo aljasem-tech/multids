@@ -15,7 +15,7 @@ source .venv/bin/activate      # Windows: .venv\Scripts\activate
 
 # Install in editable mode with dev dependencies
 pip install -e '.[all]'
-pip install pytest pytest-asyncio mypy ruff build twine pre-commit
+pip install pytest pytest-asyncio pytest-cov mypy ruff build twine pre-commit
 ```
 
 Install the pre-commit hooks:
@@ -33,6 +33,14 @@ pytest
 # Integration tests (require live services; they skip cleanly if unset)
 pytest tests/integration
 ```
+
+CI measures coverage of the unit tests (`pytest --cov`) and fails below the minimum set in `pyproject.toml`.
+
+The live SQL tests read `MULTIDS_POSTGRES_URL`, `MULTIDS_MYSQL_URL` and `MULTIDS_MSSQL_DSN`. Transfers between databases
+are tested when both variables of a pair are set.
+
+`poetry.lock` pins the development environment. Run `poetry lock` after changing dependencies in `pyproject.toml`. It
+does not affect users: they get the version ranges from `pyproject.toml`.
 
 ## Code quality
 

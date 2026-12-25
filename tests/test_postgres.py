@@ -440,8 +440,8 @@ def test_sync_copy_groups_records_by_their_fields_in_one_transaction():
 
     assert result.items_written == 4
     assert copied == [
-        ("COPY users (id, name)", "1\ta\n2\tb\n"),
-        ("COPY users (id, age)", "3\t30\n"),
-        ("COPY users (id, name)", "4\td\n"),
+        ('COPY users ("id", "name")', "1\ta\n2\tb\n"),
+        ('COPY users ("id", "age")', "3\t30\n"),
+        ('COPY users ("id", "name")', "4\td\n"),
     ]
     conn.commit.assert_called_once_with()

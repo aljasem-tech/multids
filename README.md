@@ -25,7 +25,7 @@ Full documentation: **https://aljasem-tech.github.io/multids/**
 | Local files  |  ✅   |  ✅  | `multids[local]`     | Local disk, temp workspaces, testing      |
 | Amazon S3    |  ✅   |  ✅  | `multids[s3]`        | Object storage, data lakes, multipart     |
 | OpenSearch   |  ✅   |  ✅  | `multids[opensearch]`| Search, indexing, analytics               |
-| Athena       |  ✅   |  ✅  | `multids[s3]`        | Querying S3 data with SQL (read-only)     |
+| Athena       |  ✅   |  ✅  | `multids[s3]`        | Querying S3 data with SQL (read-only, experimental) |
 | MySQL        |  ✅   |  ✅  | `multids[mysql]`     | Relational data via SQLAlchemy            |
 | PostgreSQL   |  ✅   |  ✅  | `multids[postgres]`  | Relational data via asyncpg (COPY inserts) |
 | SQL Server   |  ✅   |  ✅  | `multids[sqlserver]` | Relational data via ODBC                  |

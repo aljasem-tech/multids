@@ -7,13 +7,17 @@ their connector's context manager (when available) or close it in ``finally``.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import json
+import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import (
     Any,
+    AsyncGenerator,
     AsyncIterable,
     AsyncIterator,
     Awaitable,
@@ -35,6 +39,13 @@ T = TypeVar("T")
 
 #: Maximum number of validation messages kept on a transfer result.
 _MAX_VALIDATION_ERRORS = 100
+
+_REPLACE_ATTEMPTS = 8
+
+#: Write each batch with the destination's ``bulk_write``.
+INSERT = "insert"
+#: Write each batch with the destination's ``upsert``, so writing a batch twice is safe.
+UPSERT = "upsert"
 R = TypeVar("R")
 
 
@@ -404,56 +415,90 @@ class CheckpointStore(ABC):
 
 
 class FileCheckpointStore(CheckpointStore):
-    """JSON file-based checkpoint store."""
+    """JSON file-based checkpoint store.
+
+    The file is replaced atomically, so an interrupted save keeps the previous
+    checkpoint. Loading a damaged file raises ``ValueError``: starting again
+    from the first record could copy everything twice.
+    """
 
     def __init__(self, path: str):
         self._path = Path(path)
 
-    def load(self) -> Optional[RecordCopyResult]:
-        if not self._path.exists():
-            return None
+    def _read(self) -> Optional[dict[str, Any]]:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except ValueError as exc:
+            raise self._damaged() from exc
+        if not isinstance(data, dict):
+            raise self._damaged()
+        return data
+
+    def _write(self, data: dict[str, Any]) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path.with_name(self._path.name + ".tmp")
+        with temporary.open("w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2, default=str)
+            file.flush()
+            os.fsync(file.fileno())
+        for attempt in range(_REPLACE_ATTEMPTS):
+            try:
+                os.replace(temporary, self._path)
+                return
+            except PermissionError:
+                # On Windows, a virus scanner or indexer can hold the file for a moment.
+                if attempt == _REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(0.01 * 2**attempt)
+
+    def _damaged(self) -> ValueError:
+        return ValueError(f"checkpoint file {self._path} is damaged; delete it to start the transfer again")
+
+    def clear(self) -> None:
+        """Delete the checkpoint, if there is one."""
+        self._path.unlink(missing_ok=True)
+
+    def load(self) -> Optional[RecordCopyResult]:
+        data = self._read()
+        if data is None:
+            return None
+        try:
             return RecordCopyResult(
                 records_copied=int(data["records_copied"]),
                 batches_written=int(data["batches_written"]),
                 checkpoint=data.get("checkpoint"),
                 records_read=_optional_int(data.get("records_read")),
             )
-        except (json.JSONDecodeError, KeyError, OSError, TypeError, ValueError):
-            return None
+        except (KeyError, TypeError, ValueError) as exc:
+            if "records_copied" not in data and "cursor" in data:
+                return None  # Only a cursor was saved.
+            raise self._damaged() from exc
 
     def save(self, result: RecordCopyResult) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(asdict(result), indent=2), encoding="utf-8")
+        self._write(asdict(result))
+
+    def save_with_cursor(self, result: RecordCopyResult, cursor: TransferCursor) -> None:
+        """Persist a checkpoint and its cursor in one step."""
+        self._write({**asdict(result), "cursor": asdict(cursor)})
 
     def load_cursor(self) -> Optional[TransferCursor]:
-        if not self._path.exists():
+        cursor_data = (self._read() or {}).get("cursor")
+        if cursor_data is None:
             return None
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
-            cursor_data = data.get("cursor")
-            if cursor_data is None:
-                return None
             return TransferCursor(
                 last_cursor_value=cursor_data.get("last_cursor_value"),
                 records_copied=int(cursor_data.get("records_copied", 0)),
                 batches_written=int(cursor_data.get("batches_written", 0)),
                 records_read=_optional_int(cursor_data.get("records_read")),
             )
-        except (json.JSONDecodeError, KeyError, OSError, TypeError, ValueError):
-            return None
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise self._damaged() from exc
 
     def save_cursor(self, cursor: TransferCursor) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        data: dict[str, Any] = {}
-        if self._path.exists():
-            try:
-                data = json.loads(self._path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                data = {}
-        data["cursor"] = asdict(cursor)
-        self._path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+        self._write({**(self._read() or {}), "cursor": asdict(cursor)})
 
 
 def _normalize_records(records: Any) -> AsyncIterator[Any]:
@@ -527,8 +572,6 @@ def _apply_schema_mapping(record: Mapping[str, Any], field_map: dict[str, str]) 
             mapped[dest_field] = mapped.pop(src_field)
     return mapped
 
-    return mapped
-
 
 def _resolve_transfer_targets(
     source_target: Optional[str],
@@ -565,6 +608,36 @@ async def _discover_transfer_schemas(
     return source_schema, dest_schema
 
 
+def _batch_writer(destination: Any, write_mode: str) -> Callable[..., Awaitable[Any]]:
+    """Return the destination method that writes one batch."""
+    if write_mode == INSERT:
+        return destination.bulk_write
+    if write_mode != UPSERT:
+        raise ValueError(f"invalid write_mode: {write_mode!r}; use 'insert' or 'upsert'")
+    upsert = getattr(destination, "upsert", None)
+    capabilities = getattr(destination, "capabilities", None)
+    if upsert is None or not getattr(capabilities, "upsert", True):
+        raise ValueError(f"write_mode='upsert' is not supported by {type(destination).__name__}")
+    return upsert
+
+
+async def _finish_tasks(tasks: list[asyncio.Task[Any]], *, cancel: bool) -> None:
+    """Wait for writes still running after an error, so none of them continues in the background."""
+    if cancel:
+        for task in tasks:
+            task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _close_source(records: Any) -> None:
+    """Close a source generator, which returns its database connection."""
+    close = getattr(records, "aclose", None)
+    if close is not None:
+        await close()
+    elif inspect.isgenerator(records):
+        records.close()
+
+
 def _setup_transfer_checkpoint(
     checkpoint_path: Optional[str],
     resume: bool,
@@ -578,76 +651,10 @@ def _setup_transfer_checkpoint(
             ckpt = store.load()
             if ckpt is not None:
                 skip_count = _resume_position(ckpt)
+        else:
+            # A checkpoint of an earlier run must not affect a later resume of this one.
+            store.clear()
     return store, skip_count
-
-
-async def _run_transfer_loop(
-    record_iter: AsyncIterator[Any],
-    field_map: dict[str, str],
-    dest_schema: Optional[SchemaDescription],
-    auto_convert: bool,
-    transform: Optional[Callable[[Mapping[str, Any]], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]],
-    batch_size: int,
-    concurrency: int,
-    cancel_event: Optional[asyncio.Event],
-    destination: Any,
-    dst_target: str,
-    destination_kwargs: dict[str, Any],
-    store: Optional[FileCheckpointStore],
-    progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]],
-    started: float,
-    counters: dict[str, Any],
-    field_types: Optional[dict[str, str]] = None,
-) -> None:
-    """Process records in batches and write them to the destination."""
-    pending: list[Any] = []
-    in_flight: list[asyncio.Task[None]] = []
-
-    write_fn = lambda batch: _write_and_checkpoint(  # noqa: E731
-        batch, destination, dst_target, destination_kwargs, store, progress, started, counters
-    )
-
-    async for record in record_iter:
-        if cancel_event is not None and cancel_event.is_set():
-            raise asyncio.CancelledError()
-
-        mapped = await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
-        pending.append(mapped)
-
-        if len(pending) >= batch_size:
-            batch = list(pending)
-            pending = []
-            await _submit_batch(batch, concurrency, cancel_event, write_fn, in_flight)
-
-    if pending:
-        batch = list(pending)
-        pending = []
-        await _submit_batch(batch, concurrency, cancel_event, write_fn, in_flight)
-
-    if in_flight:
-        await asyncio.gather(*in_flight)
-
-
-async def _submit_batch(
-    batch: list[Any],
-    concurrency: int,
-    cancel_event: Optional[asyncio.Event],
-    write_fn: Callable[[list[Any]], Any],
-    in_flight: list[asyncio.Task[None]],
-) -> None:
-    """Submit a batch for writing, either inline or as a concurrent task."""
-    if cancel_event is not None and cancel_event.is_set():
-        raise asyncio.CancelledError()
-    if concurrency <= 1:
-        await write_fn(batch)
-    else:
-        task = asyncio.create_task(write_fn(batch))
-        in_flight.append(task)
-        if len(in_flight) >= concurrency:
-            done, _ = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
-            in_flight[:] = [t for t in in_flight if t not in done]
-            for t in done:
-                await t
 
 
 async def _resolve_any(value: Any) -> Any:
@@ -686,112 +693,84 @@ async def _process_record(
     """
     mapped = _apply_schema_mapping(record, field_map)
     if auto_convert and dest_schema is not None and dest_schema.fields:
-        # Build a per-field type override map from field_types.
-        type_by_field = {f.name: f.multids_type for f in dest_schema.fields}
-        if field_types:
-            type_by_field.update(field_types)
-        # Apply coercion using the overridden types.
+        fields = {f.name: f for f in dest_schema.fields}
+        overrides = field_types or {}
         coerced: dict[str, Any] = {}
         for key, value in mapped.items():
-            multids_type = type_by_field.get(key)
-            if multids_type is not None:
-                coerced[key] = _coerce_value(multids_type, value)
-            else:
-                coerced[key] = value
+            field = fields.get(key)
+            if key in overrides:
+                native = field.type if field is not None and field.multids_type == overrides[key] else None
+                value = _coerce_value(overrides[key], value, native_type=native, backend=dest_schema.backend)
+            elif field is not None:
+                value = _coerce_value(field.multids_type, value, native_type=field.type, backend=dest_schema.backend)
+            coerced[key] = value
         mapped = coerced
     return await _transform_record(mapped, transform)
 
 
-def _new_counters(position: int) -> dict[str, Any]:
-    """Create transfer counters for a run that starts at source ``position``."""
+@dataclass(frozen=True)
+class _Batch:
+    """Records to write together, and where the source stands after them."""
+
+    number: int
+    records: list[Any]
+    end_position: int
+    cursor: Any
+
+
+def _new_counters() -> dict[str, Any]:
+    """Create the state shared between a transfer and its caller."""
     return {
         "records_copied": 0,
         "batches_written": 0,
         "bytes_copied": 0,
         "records_skipped": 0,
         "validation_errors": [],
-        "position": position,
+        "position": 0,
+        "cursor": None,
         "next_batch": 0,
         "finished_batches": {},
+        "started": time.perf_counter(),
     }
 
 
-def _finish_batch(counters: dict[str, Any], batch_mark: Optional[tuple[int, int]]) -> Optional[int]:
-    """Record a written batch and return the source position that is safe to resume from.
+def _finish_batch(counters: dict[str, Any], batch: _Batch) -> None:
+    """Count a written batch and move the position that is safe to resume from.
 
-    ``batch_mark`` holds the batch number and the source position at its end.
     Concurrent batches can finish out of order, so the position only advances
     once every earlier batch has been written too.
     """
-    if batch_mark is None:
-        return None
-    number, end_position = batch_mark
-    finished = counters["finished_batches"]
-    finished[number] = end_position
-    while counters["next_batch"] in finished:
-        counters["position"] = finished.pop(counters["next_batch"])
-        counters["next_batch"] += 1
-    return counters["position"]
-
-
-async def _write_and_checkpoint(
-    batch: list[Any],
-    destination: Any,
-    dst_target: str,
-    destination_kwargs: dict[str, Any],
-    store: Optional[FileCheckpointStore],
-    progress: Optional[Callable[[TransferProgress], Any | Awaitable[Any]]],
-    started: float,
-    counters: dict[str, Any],
-    batch_mark: Optional[tuple[int, int]] = None,
-) -> None:
-    """Write one batch, update counters, checkpoint, and report progress."""
-    await destination.bulk_write(dst_target, batch, **destination_kwargs)  # type: ignore[arg-type]
-    counters["records_copied"] += len(batch)
+    counters["records_copied"] += len(batch.records)
     counters["batches_written"] += 1
-    for record in batch:
-        counters["bytes_copied"] += len(str(record))
-    position = _finish_batch(counters, batch_mark)
-
-    elapsed = asyncio.get_event_loop().time() - started
-    if store is not None:
-        result = RecordCopyResult(
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            records_read=position,
-        )
-        store.save(result)
-    if progress is not None:
-        snapshot = TransferProgress(
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            bytes_copied=counters["bytes_copied"],
-            records_total=None,
-            elapsed_seconds=elapsed,
-            records_skipped=counters.get("records_skipped", 0),
-        )
-        await _resolve_any(progress(snapshot))
+    counters["bytes_copied"] += sum(len(str(record)) for record in batch.records)
+    finished = counters["finished_batches"]
+    finished[batch.number] = batch
+    while counters["next_batch"] in finished:
+        done = finished.pop(counters["next_batch"])
+        counters["position"] = done.end_position
+        counters["cursor"] = done.cursor
+        counters["next_batch"] += 1
 
 
-async def _flush_pending(
-    pending: list[Any],
-    concurrency: int,
-    cancel_event: Optional[asyncio.Event],
-    write_fn: Callable[[list[Any]], Any],
-    in_flight: list[asyncio.Task[None]],
-) -> None:
-    """Flush pending records as a batch, either inline or as a concurrent task."""
-    if not pending:
-        return
-    batch = list(pending)
-    pending.clear()
-    if cancel_event is not None and cancel_event.is_set():
-        raise asyncio.CancelledError()
-    if concurrency <= 1:
-        await write_fn(batch)
-    else:
-        task = asyncio.create_task(write_fn(batch))
-        in_flight.append(task)
+def _save_checkpoint(store: FileCheckpointStore, counters: dict[str, Any]) -> None:
+    totals = {
+        "records_copied": counters["records_copied"],
+        "batches_written": counters["batches_written"],
+        "records_read": counters["position"],
+    }
+    store.save_with_cursor(RecordCopyResult(**totals), TransferCursor(last_cursor_value=counters["cursor"], **totals))
+
+
+def _snapshot(counters: dict[str, Any], *, final: bool = False) -> TransferProgress:
+    return TransferProgress(
+        records_copied=counters["records_copied"],
+        batches_written=counters["batches_written"],
+        bytes_copied=counters["bytes_copied"],
+        elapsed_seconds=time.perf_counter() - counters["started"],
+        cursor=counters["cursor"],
+        records_skipped=counters["records_skipped"],
+        validation_errors=tuple(counters["validation_errors"]) if final else (),
+    )
 
 
 def _apply_model(model_type: Any, data: Mapping[str, Any], *, strict: bool, position: int) -> dict[str, Any]:
@@ -870,7 +849,151 @@ def _skip_invalid(exc: ValueError, validation_mode: str, counters: dict[str, Any
         counters["validation_errors"].append(str(exc))
 
 
-async def transfer(  # noqa: C901
+async def _iter_batches(
+    prepared: AsyncIterator[tuple[int, Mapping[str, Any], Mapping[str, Any]]],
+    batch_size: int,
+    cursor_field: Optional[str],
+    cursor: Any,
+) -> AsyncIterator[_Batch]:
+    """Group prepared records into batches that remember their source position."""
+    records: list[Any] = []
+    number = 0
+    position = 0
+    async for position, source_record, output in prepared:
+        records.append(output)
+        if cursor_field and source_record.get(cursor_field) is not None:
+            cursor = source_record[cursor_field]
+        if len(records) >= batch_size:
+            yield _Batch(number, records, position, cursor)
+            records = []
+            number += 1
+    if records:
+        yield _Batch(number, records, position, cursor)
+
+
+async def _run_transfer(  # noqa: C901
+    source: Any,
+    destination: Any,
+    counters: dict[str, Any],
+    *,
+    source_target: Optional[str],
+    destination_target: Optional[str],
+    source_args: tuple[Any, ...],
+    source_kwargs: Optional[dict[str, Any]],
+    destination_args: tuple[Any, ...],
+    destination_kwargs: Optional[dict[str, Any]],
+    batch_size: int,
+    concurrency: int,
+    transform: Optional[Callable[[Mapping[str, Any]], Mapping[str, Any] | Awaitable[Mapping[str, Any]]]],
+    schema_mapping: Optional[dict[str, str]],
+    auto_convert: bool,
+    field_types: Optional[dict[str, str]],
+    validation_mode: str,
+    source_model: Optional[Type[Any]],
+    destination_model: Optional[Type[Any]],
+    strict: bool,
+    cancel_event: Optional[asyncio.Event],
+    checkpoint_path: Optional[str],
+    resume: bool,
+    cursor_field: Optional[str],
+    write_mode: str,
+) -> AsyncGenerator[TransferProgress, None]:
+    """Run a transfer, yielding a snapshot after each written batch. Totals are kept in ``counters``."""
+    if concurrency <= 0:
+        raise ValueError("concurrency must be greater than zero")
+    if batch_size <= 0:
+        raise ValueError("batch_size must be greater than zero")
+    if validation_mode not in (STRICT, PERMISSIVE):
+        raise ValueError(f"invalid validation_mode: {validation_mode!r}; use 'strict' or 'permissive'")
+    if cursor_field is not None and checkpoint_path is None:
+        raise ValueError("cursor_field requires checkpoint_path")
+    write_batch = _batch_writer(destination, write_mode)
+
+    src_target, dst_target = _resolve_transfer_targets(
+        source_target, source_args, destination_target, destination_args
+    )
+    store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
+    cursor_state = store.load_cursor() if store is not None else None
+    if cursor_state is not None:
+        skip_count = _resume_position(cursor_state)
+        counters["cursor"] = cursor_state.last_cursor_value
+    counters["position"] = skip_count
+
+    source_schema, dest_schema = await _discover_transfer_schemas(
+        source, destination, src_target, dst_target, auto_convert
+    )
+    field_map = _build_field_map(source_schema, dest_schema, schema_mapping)
+
+    async def process(record: Mapping[str, Any]) -> Mapping[str, Any]:
+        return await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
+
+    async def write(batch: _Batch) -> TransferProgress:
+        await write_batch(dst_target, batch.records, **(destination_kwargs or {}))
+        _finish_batch(counters, batch)
+        if store is not None:
+            _save_checkpoint(store, counters)
+        return _snapshot(counters)
+
+    source_records = source.read(src_target, **(source_kwargs or {}))
+    tasks: list[asyncio.Task[TransferProgress]] = []
+    try:
+        records: Any = source_records
+        # In strict mode, check every record before the first write.
+        validate_first = validation_mode == STRICT and (
+            source_model is not None
+            or destination_model is not None
+            or (dest_schema is not None and bool(dest_schema.fields))
+        )
+        if validate_first:
+            records = await _load_strict_records(records, dest_schema, source_model, strict)
+            source_model = None  # Already applied.
+        records = _normalize_records(records)
+        if skip_count:
+            records = _skip_records(records, skip_count)
+
+        prepared: Any = _prepare_records(
+            records,
+            process,
+            source_model=source_model,
+            destination_model=destination_model,
+            strict=strict,
+            validation_mode=validation_mode,
+            cancel_event=cancel_event,
+            counters=counters,
+        )
+        if validate_first and destination_model is not None:
+            prepared = _normalize_records([item async for item in prepared])
+
+        async for batch in _iter_batches(prepared, batch_size, cursor_field, counters["cursor"]):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError()
+            if concurrency == 1:
+                yield await write(batch)
+                continue
+            tasks.append(asyncio.create_task(write(batch)))
+            if len(tasks) >= concurrency:
+                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in [task for task in tasks if task.done()]:
+                    snapshot = task.result()
+                    tasks.remove(task)
+                    yield snapshot
+        while tasks:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in [task for task in tasks if task.done()]:
+                snapshot = task.result()
+                tasks.remove(task)
+                yield snapshot
+    except BaseException as exc:
+        # After an error or a cancel_event, running writes finish and update the
+        # checkpoint. When the caller stops the transfer itself, they are cancelled.
+        stopped = isinstance(exc, (asyncio.CancelledError, GeneratorExit))
+        await _finish_tasks(tasks, cancel=stopped and not (cancel_event is not None and cancel_event.is_set()))
+        raise
+    finally:
+        await _close_source(source_records)
+
+
+async def transfer(
     source: Any,
     destination: Any,
     *,
@@ -895,6 +1018,7 @@ async def transfer(  # noqa: C901
     checkpoint_path: Optional[str] = None,
     resume: bool = False,
     cursor_field: Optional[str] = None,
+    write_mode: str = INSERT,
 ) -> TransferResult:
     """Transfer records from a source connector to a destination connector.
 
@@ -924,10 +1048,12 @@ async def transfer(  # noqa: C901
       :class:`asyncio.CancelledError`.
     * **Checkpointing**: ``checkpoint_path`` persists progress after each
       batch; ``resume=True`` skips already-copied records on resume.
-    * **Cursor-based resume**: ``cursor_field`` names a source record field
-      (e.g. ``id`` or ``updated_at``). When set, the last cursor value is
-      persisted with each checkpoint; on resume, records are skipped until
-      their cursor value exceeds the saved one. Requires ``checkpoint_path``.
+    * **Exactly-once result**: if the process dies after a batch is committed
+      but before its checkpoint is saved, resuming writes that batch again. Use
+      ``write_mode="upsert"`` with a key to make this harmless.
+    * **Cursor**: ``cursor_field`` names a source record field (e.g. ``id`` or
+      ``updated_at``). The value of the last copied record is saved with each
+      checkpoint and reported in the result. Requires ``checkpoint_path``.
     * **Concurrency**: ``concurrency`` bounds the number of in-flight batch
       writes (``1`` = sequential).
     * **Validation**: ``validation_mode`` controls whether records are validated
@@ -990,13 +1116,21 @@ async def transfer(  # noqa: C901
     checkpoint_path:
         Optional path to a JSON checkpoint file.
     resume:
-        When True and a checkpoint exists, skip already-copied records. With
-        ``concurrency`` above 1, batches that finished after a failed batch
-        are written again, so use an idempotent destination.
+        When True and a checkpoint exists, skip already-copied records. They
+        are skipped by position, so the source must return the same records in
+        the same order: use ``ORDER BY`` in SQL queries. With ``concurrency``
+        above 1, batches that finished after a failed batch are written again;
+        use ``write_mode="upsert"``. When False, an existing checkpoint is
+        deleted.
     cursor_field:
-        Optional name of a record field used for cursor-based resume. When set,
-        records are skipped until their cursor value exceeds the last saved
-        cursor. Requires ``checkpoint_path`` and ``resume=True``.
+        Optional name of a source record field whose last copied value is saved
+        in the checkpoint and returned as ``cursor``. It does not change which
+        records are skipped. Requires ``checkpoint_path``.
+    write_mode:
+        ``"insert"`` (default) writes batches with ``destination.bulk_write``.
+        ``"upsert"`` uses ``destination.upsert``, which makes repeated batches
+        harmless when the destination has a key. ``destination_kwargs`` are
+        passed on, for example ``{"conflict_columns": ["id"]}``.
 
     Returns
     -------
@@ -1011,230 +1145,55 @@ async def transfer(  # noqa: C901
     ValueError
         If ``concurrency`` is not positive or no target can be determined, or
         if ``validation_mode`` is ``strict`` and a record fails validation,
-        or ``cursor_field`` is set without ``checkpoint_path``.
+        or ``cursor_field`` is set without ``checkpoint_path``, or the
+        checkpoint file is damaged, or ``write_mode`` is not supported.
     asyncio.CancelledError
         If ``cancel_event`` is set during the transfer.
     """
-    if concurrency <= 0:
-        raise ValueError("concurrency must be greater than zero")
-    if batch_size <= 0:
-        raise ValueError("batch_size must be greater than zero")
-    if validation_mode not in (STRICT, PERMISSIVE):
-        raise ValueError(f"invalid validation_mode: {validation_mode!r}; use 'strict' or 'permissive'")
-    if cursor_field is not None and checkpoint_path is None:
-        raise ValueError("cursor_field requires checkpoint_path")
-
-    source_kwargs = source_kwargs or {}
-    destination_kwargs = destination_kwargs or {}
-
-    src_target, dst_target = _resolve_transfer_targets(
-        source_target,
-        source_args,
-        destination_target,
-        destination_args,
-    )
-
-    source_schema, dest_schema = await _discover_transfer_schemas(
-        source, destination, src_target, dst_target, auto_convert
-    )
-
-    field_map = _build_field_map(source_schema, dest_schema, schema_mapping)
-
-    record_iter = source.read(src_target, **source_kwargs)
-    # In strict mode, check every record before the first write.
-    validate_first = validation_mode == STRICT and (
-        source_model is not None
-        or destination_model is not None
-        or (dest_schema is not None and bool(dest_schema.fields))
-    )
-    if validate_first:
-        record_iter = await _load_strict_records(record_iter, dest_schema, source_model, strict)
-        source_model = None  # Already applied.
-    record_iter = _normalize_records(record_iter)
-
-    store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
-
-    cursor_state: Optional[TransferCursor] = None
-    if cursor_field and store is not None and resume:
-        cursor_state = store.load_cursor()
-        if cursor_state is not None:
-            skip_count = _resume_position(cursor_state)
-
-    if skip_count:
-        record_iter = _skip_records(record_iter, skip_count)
-
-    started = asyncio.get_event_loop().time()
-    counters = _new_counters(skip_count)
-    last_cursor_value: Any = None
-
-    pending: list[Any] = []
-    in_flight: list[asyncio.Task[None]] = []
-
-    async def process(record: Mapping[str, Any]) -> Mapping[str, Any]:
-        return await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
-
-    prepared: Any = _prepare_records(
-        record_iter,
-        process,
+    counters = _new_counters()
+    batches = _run_transfer(
+        source,
+        destination,
+        counters,
+        source_target=source_target,
+        destination_target=destination_target,
+        source_args=source_args,
+        source_kwargs=source_kwargs,
+        destination_args=destination_args,
+        destination_kwargs=destination_kwargs,
+        batch_size=batch_size,
+        concurrency=concurrency,
+        transform=transform,
+        schema_mapping=schema_mapping,
+        auto_convert=auto_convert,
+        field_types=field_types,
+        validation_mode=validation_mode,
         source_model=source_model,
         destination_model=destination_model,
         strict=strict,
-        validation_mode=validation_mode,
         cancel_event=cancel_event,
-        counters=counters,
+        checkpoint_path=checkpoint_path,
+        resume=resume,
+        cursor_field=cursor_field,
+        write_mode=write_mode,
     )
-    if validate_first and destination_model is not None:
-        prepared = _normalize_records([item async for item in prepared])
+    async with contextlib.aclosing(batches):
+        async for snapshot in batches:
+            if progress is not None:
+                await _resolve_any(progress(snapshot))
 
-    batch_number = 0
-    position = skip_count
-
-    async for position, record, mapped in prepared:
-        if cancel_event is not None and cancel_event.is_set():
-            raise asyncio.CancelledError()
-
-        pending.append(mapped)
-
-        if cursor_field:
-            cursor_val = record.get(cursor_field)
-            if cursor_val is not None:
-                last_cursor_value = cursor_val
-
-        if len(pending) >= batch_size:
-            batch = list(pending)
-            pending = []
-            batch_mark = (batch_number, position)
-            batch_number += 1
-            if concurrency <= 1:
-                await _write_and_checkpoint(
-                    batch,
-                    destination,
-                    dst_target,
-                    destination_kwargs,
-                    store,
-                    progress,
-                    started,
-                    counters,
-                    batch_mark,
-                )
-            else:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise asyncio.CancelledError()
-                task = asyncio.create_task(
-                    _write_and_checkpoint(
-                        batch,
-                        destination,
-                        dst_target,
-                        destination_kwargs,
-                        store,
-                        progress,
-                        started,
-                        counters,
-                        batch_mark,
-                    )
-                )
-                in_flight.append(task)
-                if len(in_flight) >= concurrency:
-                    done, _ = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
-                    in_flight = [t for t in in_flight if t not in done]
-                    for t in done:
-                        await t
-
-    # Flush remaining records.
-    if pending:
-        batch = list(pending)
-        pending = []
-        batch_mark = (batch_number, position)
-        if concurrency <= 1:
-            await _write_and_checkpoint(
-                batch,
-                destination,
-                dst_target,
-                destination_kwargs,
-                store,
-                progress,
-                started,
-                counters,
-                batch_mark,
-            )
-        else:
-            task = asyncio.create_task(
-                _write_and_checkpoint(
-                    batch,
-                    destination,
-                    dst_target,
-                    destination_kwargs,
-                    store,
-                    progress,
-                    started,
-                    counters,
-                    batch_mark,
-                )
-            )
-            in_flight.append(task)
-
-    # Wait for all in-flight concurrent writes.
-    if in_flight:
-        await asyncio.gather(*in_flight)
-
-    # Save cursor checkpoint if cursor tracking was enabled.
-    if cursor_field and store is not None:
-        cursor_ckpt = TransferCursor(
-            last_cursor_value=last_cursor_value,
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            records_read=counters["position"],
-        )
-        store.save_cursor(cursor_ckpt)
-
-    duration = asyncio.get_event_loop().time() - started
     return TransferResult(
         records_copied=counters["records_copied"],
         batches_written=counters["batches_written"],
         bytes_copied=counters["bytes_copied"],
-        duration_seconds=duration,
-        records_total=None,
-        cursor=last_cursor_value,
+        duration_seconds=time.perf_counter() - counters["started"],
+        cursor=counters["cursor"],
         records_skipped=counters["records_skipped"],
         validation_errors=tuple(counters["validation_errors"]),
     )
 
 
-async def _stream_write_and_checkpoint(
-    batch: list[Any],
-    destination: Any,
-    dst_target: str,
-    destination_kwargs: dict[str, Any],
-    store: Optional[FileCheckpointStore],
-    counters: dict[str, Any],
-    last_cursor_value: Any,
-    batch_mark: tuple[int, int],
-) -> None:
-    """Write one batch and persist cursor checkpoint for streaming transfers."""
-    await destination.bulk_write(dst_target, batch, **destination_kwargs)  # type: ignore[arg-type]
-    counters["records_copied"] += len(batch)
-    counters["batches_written"] += 1
-    for record in batch:
-        counters["bytes_copied"] += len(str(record))
-    position = _finish_batch(counters, batch_mark)
-
-    if store is not None:
-        result = RecordCopyResult(
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            records_read=position,
-        )
-        store.save(result)
-        cursor_ckpt = TransferCursor(
-            last_cursor_value=last_cursor_value,
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            records_read=position,
-        )
-        store.save_cursor(cursor_ckpt)
-
-
-async def stream_transfer(  # noqa: C901
+async def stream_transfer(
     source: Any,
     destination: Any,
     *,
@@ -1258,6 +1217,7 @@ async def stream_transfer(  # noqa: C901
     checkpoint_path: Optional[str] = None,
     resume: bool = False,
     cursor_field: Optional[str] = None,
+    write_mode: str = INSERT,
 ) -> AsyncIterator[TransferProgress]:
     """Stream records from source to destination, yielding progress after each batch.
 
@@ -1268,218 +1228,42 @@ async def stream_transfer(  # noqa: C901
 
     All parameters have the same meaning as in :func:`transfer`, except there is
     no ``progress`` callback (use the yielded :class:`TransferProgress` instead).
-    The final snapshot also carries ``validation_errors``.
+    A last snapshot with the totals follows the final batch, and also carries
+    ``validation_errors``.
 
     Yields
     ------
     TransferProgress
         Progress snapshot after each batch is written.
-
-    Returns
-    -------
-    The final :class:`TransferResult` when the generator is exhausted
-    (accessible via ``async for`` return value or ``StopAsyncIteration.value``).
     """
-    if concurrency <= 0:
-        raise ValueError("concurrency must be greater than zero")
-    if batch_size <= 0:
-        raise ValueError("batch_size must be greater than zero")
-    if validation_mode not in (STRICT, PERMISSIVE):
-        raise ValueError(f"invalid validation_mode: {validation_mode!r}; use 'strict' or 'permissive'")
-    if cursor_field is not None and checkpoint_path is None:
-        raise ValueError("cursor_field requires checkpoint_path")
-
-    source_kwargs = source_kwargs or {}
-    destination_kwargs = destination_kwargs or {}
-
-    src_target, dst_target = _resolve_transfer_targets(
-        source_target,
-        source_args,
-        destination_target,
-        destination_args,
-    )
-
-    source_schema, dest_schema = await _discover_transfer_schemas(
-        source, destination, src_target, dst_target, auto_convert
-    )
-
-    field_map = _build_field_map(source_schema, dest_schema, schema_mapping)
-
-    record_iter = source.read(src_target, **source_kwargs)
-    # In strict mode, check every record before the first write.
-    validate_first = validation_mode == STRICT and (
-        source_model is not None
-        or destination_model is not None
-        or (dest_schema is not None and bool(dest_schema.fields))
-    )
-    if validate_first:
-        record_iter = await _load_strict_records(record_iter, dest_schema, source_model, strict)
-        source_model = None  # Already applied.
-    record_iter = _normalize_records(record_iter)
-
-    store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
-
-    cursor_state: Optional[TransferCursor] = None
-    if cursor_field and store is not None and resume:
-        cursor_state = store.load_cursor()
-        if cursor_state is not None:
-            skip_count = _resume_position(cursor_state)
-
-    if skip_count:
-        record_iter = _skip_records(record_iter, skip_count)
-
-    started = asyncio.get_event_loop().time()
-    counters = _new_counters(skip_count)
-    last_cursor_value: Any = None
-
-    pending: list[Any] = []
-    in_flight: list[asyncio.Task[None]] = []
-
-    async def process(record: Mapping[str, Any]) -> Mapping[str, Any]:
-        return await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
-
-    prepared: Any = _prepare_records(
-        record_iter,
-        process,
+    counters = _new_counters()
+    batches = _run_transfer(
+        source,
+        destination,
+        counters,
+        source_target=source_target,
+        destination_target=destination_target,
+        source_args=source_args,
+        source_kwargs=source_kwargs,
+        destination_args=destination_args,
+        destination_kwargs=destination_kwargs,
+        batch_size=batch_size,
+        concurrency=concurrency,
+        transform=transform,
+        schema_mapping=schema_mapping,
+        auto_convert=auto_convert,
+        field_types=field_types,
+        validation_mode=validation_mode,
         source_model=source_model,
         destination_model=destination_model,
         strict=strict,
-        validation_mode=validation_mode,
         cancel_event=cancel_event,
-        counters=counters,
+        checkpoint_path=checkpoint_path,
+        resume=resume,
+        cursor_field=cursor_field,
+        write_mode=write_mode,
     )
-    if validate_first and destination_model is not None:
-        prepared = _normalize_records([item async for item in prepared])
-
-    batch_number = 0
-    position = skip_count
-
-    async for position, record, mapped in prepared:
-        if cancel_event is not None and cancel_event.is_set():
-            raise asyncio.CancelledError()
-
-        # Track cursor value for this record.
-        if cursor_field:
-            cursor_val = record.get(cursor_field)
-            if cursor_val is not None:
-                last_cursor_value = cursor_val
-
-        pending.append(mapped)
-
-        if len(pending) >= batch_size:
-            batch = list(pending)
-            pending = []
-            batch_mark = (batch_number, position)
-            batch_number += 1
-            cursor_value = last_cursor_value if cursor_field else None
-            if concurrency <= 1:
-                await _stream_write_and_checkpoint(
-                    batch,
-                    destination,
-                    dst_target,
-                    destination_kwargs,
-                    store,
-                    counters,
-                    cursor_value,
-                    batch_mark,
-                )
-                elapsed = asyncio.get_event_loop().time() - started
-                yield TransferProgress(
-                    records_copied=counters["records_copied"],
-                    batches_written=counters["batches_written"],
-                    bytes_copied=counters["bytes_copied"],
-                    records_total=None,
-                    elapsed_seconds=elapsed,
-                    cursor=cursor_value,
-                    records_skipped=counters["records_skipped"],
-                )
-            else:
-                if cancel_event is not None and cancel_event.is_set():
-                    raise asyncio.CancelledError()
-                task = asyncio.create_task(
-                    _stream_write_and_checkpoint(
-                        batch,
-                        destination,
-                        dst_target,
-                        destination_kwargs,
-                        store,
-                        counters,
-                        cursor_value,
-                        batch_mark,
-                    )
-                )
-                in_flight.append(task)
-                if len(in_flight) >= concurrency:
-                    done, _ = await asyncio.wait(in_flight, return_when=asyncio.FIRST_COMPLETED)
-                    in_flight = [t for t in in_flight if t not in done]
-                    for t in done:
-                        await t
-
-    # Flush remaining records.
-    if pending:
-        batch = list(pending)
-        pending = []
-        batch_mark = (batch_number, position)
-        cursor_value = last_cursor_value if cursor_field else None
-        if concurrency <= 1:
-            await _stream_write_and_checkpoint(
-                batch,
-                destination,
-                dst_target,
-                destination_kwargs,
-                store,
-                counters,
-                cursor_value,
-                batch_mark,
-            )
-            elapsed = asyncio.get_event_loop().time() - started
-            yield TransferProgress(
-                records_copied=counters["records_copied"],
-                batches_written=counters["batches_written"],
-                bytes_copied=counters["bytes_copied"],
-                records_total=None,
-                elapsed_seconds=elapsed,
-                cursor=cursor_value,
-                records_skipped=counters["records_skipped"],
-            )
-        else:
-            task = asyncio.create_task(
-                _stream_write_and_checkpoint(
-                    batch,
-                    destination,
-                    dst_target,
-                    destination_kwargs,
-                    store,
-                    counters,
-                    cursor_value,
-                    batch_mark,
-                )
-            )
-            in_flight.append(task)
-
-    # Wait for all in-flight concurrent writes.
-    if in_flight:
-        await asyncio.gather(*in_flight)
-
-    # Save cursor checkpoint if cursor tracking was enabled.
-    if cursor_field and store is not None:
-        cursor_ckpt = TransferCursor(
-            last_cursor_value=last_cursor_value,
-            records_copied=counters["records_copied"],
-            batches_written=counters["batches_written"],
-            records_read=counters["position"],
-        )
-        store.save_cursor(cursor_ckpt)
-
-    elapsed = asyncio.get_event_loop().time() - started
-    final = TransferProgress(
-        records_copied=counters["records_copied"],
-        batches_written=counters["batches_written"],
-        bytes_copied=counters["bytes_copied"],
-        records_total=None,
-        elapsed_seconds=elapsed,
-        cursor=last_cursor_value if cursor_field else None,
-        records_skipped=counters["records_skipped"],
-        validation_errors=tuple(counters["validation_errors"]),
-    )
-    yield final
+    async with contextlib.aclosing(batches):
+        async for snapshot in batches:
+            yield snapshot
+    yield _snapshot(counters, final=True)

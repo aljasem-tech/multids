@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -150,11 +151,11 @@ def test_map_opensearch_type(native, expected):
 def test_schema_field_and_description_immutable():
     field = SchemaField(name="id", type="integer", multids_type="integer", nullable=False, primary_key=True)
     with pytest.raises(AttributeError):
-        field.name = "other"
+        field.name = "other"  # type: ignore[misc]
 
     schema = SchemaDescription(target="users", backend="postgres", fields=(field,))
     with pytest.raises(AttributeError):
-        schema.target = "other"
+        schema.target = "other"  # type: ignore[misc]
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +233,9 @@ def test_coerce_record_integer():
         fields=(SchemaField(name="n", type="int", multids_type="integer", nullable=True),),
     )
     assert coerce_record(schema, {"n": "42"}) == {"n": 42}
-    assert coerce_record(schema, {"n": 3.7}) == {"n": 3}
+    assert coerce_record(schema, {"n": 3.0}) == {"n": 3}
+    # A fraction is never dropped silently.
+    assert coerce_record(schema, {"n": 3.7}) == {"n": 3.7}
     assert coerce_record(schema, {"n": True}) == {"n": 1}
 
 
@@ -242,7 +245,7 @@ def test_coerce_record_decimal():
         backend="postgres",
         fields=(SchemaField(name="d", type="numeric", multids_type="decimal", nullable=True),),
     )
-    assert coerce_record(schema, {"d": "3.14"}) == {"d": 3.14}
+    assert coerce_record(schema, {"d": "3.14"}) == {"d": Decimal("3.14")}
     assert coerce_record(schema, {"d": 7}) == {"d": 7.0}
 
 

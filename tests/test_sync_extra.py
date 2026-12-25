@@ -133,7 +133,7 @@ def test_mssql_bulk_insert(mock_pyodbc):
     mock_cursor.executemany.assert_called()
     args = mock_cursor.executemany.call_args
     assert "INSERT INTO table" in args[0][0]
-    assert args[0][1] == rows
+    assert args[0][1] == [(1, "a"), (2, "b")]
 
 
 @patch("multids.connectors.sync.mssql.pyodbc")
@@ -164,3 +164,17 @@ def test_mssql_bulk_insert_rolls_back_when_a_batch_fails(mock_pyodbc):
 
     conn.commit.assert_not_called()
     conn.rollback.assert_called_once_with()
+
+
+@patch("multids.connectors.sync.mssql.pyodbc")
+def test_mssql_execute_reconnects_after_a_lost_connection(mock_pyodbc):
+    lost, fresh = MagicMock(), MagicMock()
+    lost.cursor.return_value.execute.side_effect = ConnectionError("lost")
+    lost.rollback.side_effect = ConnectionError("lost")
+    mock_pyodbc.connect.side_effect = [lost, fresh]
+    c = SyncMSSQLConnector(dsn="DSN=test", backoff_factor=0)
+
+    c.execute("DELETE FROM tbl WHERE id = ?", (1,))
+
+    fresh.cursor.return_value.execute.assert_called_once_with("DELETE FROM tbl WHERE id = ?", (1,))
+    fresh.commit.assert_called_once_with()

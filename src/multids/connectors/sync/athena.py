@@ -19,6 +19,8 @@ _BACKEND = "athena"
 class SyncAthenaConnector(SyncConnectorContext, SyncConnector):
     """
     Synchronous Athena connector using boto3.
+
+    Experimental: tested with a fake client only, not against AWS.
     """
 
     telemetry: Telemetry = Telemetry()
