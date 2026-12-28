@@ -123,7 +123,7 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
         self._secret = Secret(url)
         if self._secret.dynamic and self._driver_url is None:
             raise ValueError(f"{type(self).__name__} needs _driver_url to accept a function as the URL")
-        self._url = self._driver_url if self._secret.dynamic else url
+        self._url: Any = self._driver_url if self._secret.dynamic else url
         # Engine is created lazily so constructing a connector does not import the
         # optional DBAPI driver until the first real operation (see _get_engine).
         self._engine = None

@@ -51,7 +51,7 @@ def to_dict(record: Any) -> dict[str, Any]:
     """
     if isinstance(record, BaseModel):
         return record.model_dump()
-    if is_dataclass(record):
+    if is_dataclass(record) and not isinstance(record, type):
         return asdict(record)
     if isinstance(record, Mapping):
         return dict(record)

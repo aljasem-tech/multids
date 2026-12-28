@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: [ 3.11, 3.12, 3.13 ]
+        python-version: [ "3.11", "3.12", "3.13", "3.14", "3.15" ]
         extras: [ "", "sqlserver" ]
     steps:
       - uses: actions/checkout@v5
@@ -61,25 +61,30 @@ jobs:
         run: python examples/basic_usage.py
 
       - name: Install formatting tools
+        if: matrix.python-version == '3.13'
         run: |
           python -m pip install --upgrade pip
           pip install black==24.1 ruff==0.12 isort==5.12
 
       - name: Check formatting (black)
+        if: matrix.python-version == '3.13'
         run: |
           black --check .
 
       - name: Check imports & style (isort)
+        if: matrix.python-version == '3.13'
         run: |
           isort --check-only .
 
       - name: Lint with ruff
+        if: matrix.python-version == '3.13'
         run: |
           ruff check .
 
       - name: Type-check with mypy
+        if: matrix.python-version == '3.13'
         run: |
-          pip install mypy==1.8.0
+          pip install mypy==2.5.0 types-PyYAML
           mypy src/multids
 
   packaging:

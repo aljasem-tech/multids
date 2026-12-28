@@ -1,0 +1,107 @@
+name: Dependency Versions
+
+# The other workflows install the newest versions that pip finds. This one also tests the oldest versions that
+# pyproject.toml allows, so that its lower limits are true. Run it before a release, too.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1"
+  push:
+    paths: [ ".github/workflows/dependency-versions.yml" ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.versions }} (${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { versions: oldest, resolution: lowest-direct, python-version: "3.11" }
+          - { versions: newest, resolution: highest, python-version: "3.14" }
+          - { versions: newest, resolution: highest, python-version: "3.15" }
+    env:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ENDPOINT_URL: http://127.0.0.1:9000
+      AWS_EC2_METADATA_DISABLED: "true"
+      MULTIDS_S3_TEST_BUCKET: multids-jobs
+      OPENSEARCH_URL: http://127.0.0.1:9200
+      MULTIDS_POSTGRES_URL: postgresql://multids:multids@127.0.0.1:5432/multids_test
+      MULTIDS_MYSQL_URL: mysql+asyncmy://root:root@127.0.0.1:3306/multids
+      MULTIDS_MSSQL_DSN: "DRIVER={ODBC Driver 18 for SQL Server};SERVER=127.0.0.1,1433;DATABASE=master;UID=sa;PWD=Multids!Passw0rd;TrustServerCertificate=yes"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Start databases
+        run: |
+          docker run -d --name postgres -p 5432:5432 \
+            -e POSTGRES_USER=multids -e POSTGRES_PASSWORD=multids -e POSTGRES_DB=multids_test postgres:16
+          docker run -d --name mysql -p 3306:3306 -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=multids mysql:8.0
+          docker run -d --name mssql -p 1433:1433 \
+            -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD='Multids!Passw0rd' mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 90); do
+            if docker exec postgres pg_isready -h 127.0.0.1 -U multids >/dev/null 2>&1 \
+              && docker exec mysql mysqladmin ping -h127.0.0.1 -uroot -proot --silent >/dev/null 2>&1 \
+              && docker exec mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Multids!Passw0rd' -C -Q "SELECT 1" >/dev/null 2>&1; then
+              echo "Databases ready"; exit 0
+            fi
+            sleep 2
+          done
+          docker logs postgres; docker logs mysql; docker logs mssql; exit 1
+      - name: Start MinIO and OpenSearch
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin pgsty/silo:latest server /data
+          docker run -d --name opensearch -p 9200:9200 \
+            -e discovery.type=single-node \
+            -e plugins.security.disabled=true \
+            -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" \
+            opensearchproject/opensearch:2.9.0
+          for i in $(seq 1 90); do
+            curl -fsS http://127.0.0.1:9000/minio/health/live >/dev/null 2>&1 \
+              && curl -fsS http://127.0.0.1:9200/ >/dev/null 2>&1 && exit 0
+            sleep 2
+          done
+          docker logs minio; docker logs opensearch; exit 1
+      - name: Install ODBC driver
+        run: |
+          curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+            | sudo tee /etc/apt/trusted.gpg.d/microsoft.asc >/dev/null
+          curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/prod.list \
+            | sudo tee /etc/apt/sources.list.d/mssql-release.list >/dev/null
+          sudo apt-get update
+          sudo ACCEPT_EULA=Y apt-get install -y msodbcsql18 unixodbc-dev
+      - name: Install
+        run: |
+          pip install uv
+          uv pip install --system --resolution ${{ matrix.resolution }} -e .[all]
+          # The tools for the tests must not change the versions of the packages.
+          uv pip freeze --system --exclude-editable > versions.txt
+          uv pip install --system -c versions.txt pytest pytest-asyncio
+          cat versions.txt
+      - name: Create S3 bucket
+        run: python -c "import boto3; boto3.client('s3').create_bucket(Bucket='multids-jobs')"
+      - name: Run the unit tests
+        run: pytest -q --ignore=tests/integration
+      - name: Run the live tests
+        run: >-
+          pytest tests/integration/test_postgres_integration.py
+          tests/integration/test_mysql_integration.py
+          tests/integration/test_mssql_integration.py
+          tests/integration/test_sql_data_safety.py
+          tests/integration/test_upsert_integration.py
+          tests/integration/test_s3_integration.py
+          tests/integration/test_opensearch_integration.py
+          tests/integration/test_parquet_integration.py
+          tests/integration/test_create_table_integration.py
+          tests/integration/test_changed_tables_integration.py
+          tests/integration/test_jobs_integration.py
+          -m "integration or real_integration" -q -rs

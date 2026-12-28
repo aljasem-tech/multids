@@ -14,24 +14,30 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 packages = [
     { include = "multids", from = "src" }
 ]
 
+# An upper limit stops users from installing multids next to other packages, so each one needs a reason. The Dependency
+# Versions workflow tests the oldest and the newest versions every week.
 [tool.poetry.dependencies]
 python = "^3.11"
+# The next major versions can change what multids uses in its own public functions.
 pyyaml = "^6.0"
-pydantic = "^2.0"
+pydantic = "^2.4"
 aioboto3 = { version = ">=10.4", optional = true }
-sqlalchemy = { version = ">=2.0,<2.1", optional = true }
+sqlalchemy = { version = ">=2.0", optional = true }
 greenlet = { version = ">=2.0", optional = true }
-asyncmy = { version = "^0.2", optional = true }
-aiofiles = { version = "^23.1", optional = true }
-httpx = { version = "^0.27.0", extras = ["http2"], optional = true }
+asyncmy = { version = ">=0.2.12", optional = true }
+aiofiles = { version = ">=23.1", optional = true }
+# httpx has announced incompatible changes for 1.0.
+httpx = { version = ">=0.27,<1.0", extras = ["http2"], optional = true }
 boto3 = { version = ">=1.24.59", optional = true }
-requests = { version = "^2.31", optional = true }
-pymysql = { version = "^1.1", optional = true }
+requests = { version = ">=2.31", optional = true }
+pymysql = { version = ">=1.1", optional = true }
 cryptography = { version = ">=41.0", optional = true }
 
 azure-storage-blob = { version = ">=12.19", optional = true }
@@ -49,7 +55,7 @@ aioodbc = { version = ">=0.5", optional = true }
 
 # PostgreSQL drivers (asyncpg for async, psycopg2 for sync)
 asyncpg = { version = ">=0.30", optional = true }
-psycopg2-binary = { version = ">=2.9", optional = true }
+psycopg2-binary = { version = ">=2.9.5", optional = true }
 
 [tool.poetry.extras]
 local = ["aiofiles"]
@@ -66,14 +72,14 @@ sync = ["boto3", "requests", "pymysql", "pyodbc", "sqlalchemy", "cryptography", 
 all = ["aiofiles", "aioboto3", "sqlalchemy", "greenlet", "asyncmy", "httpx", "boto3", "requests", "pymysql", "pyodbc", "aioodbc", "cryptography", "asyncpg", "psycopg2-binary", "azure-storage-blob", "aiohttp", "google-cloud-storage", "redis", "pyarrow", "tzdata"]
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^7.4"
-pytest-asyncio = "^0.19"
-pytest-cov = "^5.0"
+pytest = ">=8.3"
+pytest-asyncio = ">=0.24"
+pytest-cov = ">=5.0"
 black = "^24.1"
 ruff = "^0.12"
 isort = "^5.12"
 pre-commit = "^4.4"
-mypy = "^1.8"
+mypy = ">=2.5"
 build = "^1.2"
 twine = "^5.0"
 pip-audit = "^2.7"
