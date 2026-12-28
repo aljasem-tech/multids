@@ -178,6 +178,9 @@ class SyncPostgreSQLConnector(SyncConnectorContext, SyncConnector):
 
     telemetry: Telemetry = Telemetry()
 
+    #: psycopg2 returns JSON as Python objects, and the other drivers as text.
+    _decodes_json = True
+
     def __init__(
         self,
         dsn: str | Callable[[], Any],

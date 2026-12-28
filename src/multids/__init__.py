@@ -1,6 +1,7 @@
 """multids package"""
 
 __all__ = [
+    "comparison",
     "connectors",
     "config",
     "contracts",
@@ -31,6 +32,7 @@ __all__ = [
     "TypedRecordWriter",
     "sync_changes",
     "sync_deletions",
+    "compare",
     "create_table",
     "BaseModel",
     "ValidationError",
@@ -38,6 +40,7 @@ __all__ = [
 __version__ = "1.9.0"
 
 from . import interfaces  # re-exported for convenience
+from .comparison import compare  # noqa: F401
 from .deletions import sync_deletions  # noqa: F401
 from .incremental import sync_changes  # noqa: F401
 from .models import (  # noqa: F401
