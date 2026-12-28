@@ -10,9 +10,11 @@ from __future__ import annotations
 import dataclasses
 import inspect
 from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from .contracts import SchemaDescription, SchemaField
+from .schema import is_query, split_table_name
 
 __all__ = ["ColumnChanges", "TableCreation", "add_columns", "create_table"]
 
@@ -210,7 +212,7 @@ def _dialect(connector: Any, schema: Optional[SchemaDescription], role: str) -> 
 async def _describe(connector: Any, target: str, role: str) -> tuple[str, SchemaDescription]:
     if role == "source" and hasattr(connector, "describe_file"):  # ParquetSource
         return PARQUET, await connector.describe_file(target)
-    if any(char.isspace() for char in target.strip()):
+    if is_query(target):
         raise ValueError(f"create_table needs the name of a table as {role}_target, not a query")
     discover = getattr(connector, "discover_schema", None)
     schema = discover(target) if discover is not None else None
@@ -355,6 +357,81 @@ def _unsuitable(column: SchemaField, origin: str, stored: SchemaField, to: str) 
                 f"but the column of the source {needed[0]} and {needed[1]}"
             )
     return None
+
+
+#: Return the schema and the name of every table, whether it can be used without its schema, and whether it is a view.
+_TABLES = {
+    POSTGRES: """
+        SELECT n.nspname AS table_schema, c.relname AS table_name,
+            CASE WHEN n.nspname = current_schema() THEN 1 ELSE 0 END AS is_default,
+            CASE WHEN c.relkind IN ('r', 'p') THEN 0 ELSE 1 END AS is_view
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition
+            AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+    """,
+    MYSQL: """
+        SELECT table_schema AS table_schema, table_name AS table_name,
+            CASE WHEN table_schema = DATABASE() THEN 1 ELSE 0 END AS is_default,
+            CASE WHEN table_type = 'BASE TABLE' THEN 0 ELSE 1 END AS is_view
+        FROM information_schema.tables
+        WHERE table_schema NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+    """,
+    MSSQL: """
+        SELECT s.name AS table_schema, o.name AS table_name,
+            CASE WHEN s.name = SCHEMA_NAME() THEN 1 ELSE 0 END AS is_default,
+            CASE WHEN o.type = 'U' THEN 0 ELSE 1 END AS is_view
+        FROM sys.objects o
+        JOIN sys.schemas s ON s.schema_id = o.schema_id
+        WHERE o.type IN ('U', 'V') AND o.is_ms_shipped = 0
+    """,
+}
+
+
+@dataclass(frozen=True)
+class _Table:
+    """A table of a database that a pattern matched."""
+
+    schema: str
+    name: str
+    default: bool
+
+    @property
+    def label(self) -> str:
+        return self.name if self.default else f"{self.schema}.{self.name}"
+
+    def quoted(self, connector: Any) -> str:
+        return ".".join(map(connector._quote_identifier, (self.schema, self.name)))
+
+
+async def _find_tables(connector: Any, dialect: str, patterns: Sequence[str], exclude: Sequence[str]) -> list[_Table]:
+    """Return the tables that match one of ``patterns`` and none of ``exclude``, sorted by name.
+
+    ``*`` stands for any characters and ``?`` for one. A pattern without a schema means the default one. Views are
+    only found by their full name. Raises ``ValueError`` if a pattern matches nothing.
+    """
+    found = [
+        (_Table(str(row["table_schema"]), str(row["table_name"]), bool(row["is_default"])), bool(row["is_view"]))
+        async for row in connector.read(_TABLES[dialect])
+    ]
+
+    def matches(table: _Table, pattern: str) -> bool:
+        schema, name = split_table_name(pattern)
+        if not (table.default if schema is None else fnmatchcase(table.schema.casefold(), schema.casefold())):
+            return False
+        return fnmatchcase(table.name.casefold(), name.casefold())
+
+    selected: set[_Table] = set()
+    for pattern in patterns:
+        wildcard = any(char in pattern for char in "*?")
+        matched = {table for table, view in found if matches(table, pattern) and not (view and wildcard)}
+        if not matched:
+            raise ValueError(f"the source has no table {pattern!r}, or you have no access to it")
+        selected |= matched
+    remaining = [table for table in selected if not any(matches(table, pattern) for pattern in exclude)]
+    if not remaining:
+        raise ValueError("exclude leaves no table")
+    return sorted(remaining, key=lambda table: (table.schema, table.name))
 
 
 def _add_statement(target: str, to: str, columns: Sequence[str]) -> str:

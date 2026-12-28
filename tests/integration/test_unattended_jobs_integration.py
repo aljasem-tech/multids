@@ -16,7 +16,7 @@ from sql_backends import VARIABLES, resolve
 from test_create_table_integration import COMMON, SOURCES, Tables, tables  # noqa: F401
 from test_jobs_integration import DATABASES, PAIRS, SETTING, Shop, multids, shop  # noqa: F401
 
-from multids import compare
+from multids import compare, create_table
 
 pytestmark = [pytest.mark.real_integration, pytest.mark.asyncio]
 ROWS = 20_000
@@ -138,6 +138,67 @@ jobs:
         whole = await compare(*connectors, source_target=table, destination_target=copy)
         assert whole.equal, [difference.values for difference in whole.differences]
         assert set(whole.compared) == {"code", *full}
+    finally:
+        await storage.delete_object(bucket, key)
+        await storage.close()
+
+
+@pytest.mark.parametrize("destination", DATABASES)
+@pytest.mark.parametrize("source", DATABASES)
+async def test_json_lines_between_two_databases(
+    tables: Tables, source: str, destination: str, tmp_path: Path  # noqa: F811
+):
+    bucket = os.environ.get("MULTIDS_S3_TEST_BUCKET")
+    if not bucket:
+        pytest.skip("MULTIDS_S3_TEST_BUCKET is not set")
+    connectors = tables.connect(f"{source}-async"), tables.connect(f"{destination}-async")
+    columns, special = SOURCES[source]
+    table, copy = await tables.make(f"{source}-async", columns), tables.name(f"{destination}-async")
+    full = {name: value for name, value in {**COMMON, **special}.items() if name not in ("raw", "bin")}
+    empty = {name: None for name in full} | {"flag": False}
+    await resolve(connectors[0].write_records(table, [{"code": "a", "raw": b"\x00", **full}, {"code": "A", **empty}]))
+    await create_table(*connectors, source_target=table, destination_target=copy)
+    key = f"multids-jobs/{uuid.uuid4().hex}.jsonl"
+    quoted = ", ".join(connectors[0]._quote_identifier(name) for name in ("code", *full))
+    # The driver returns BIT as bytes, and a query does not tell the type.
+    types = "{bit1: boolean}" if source == "mysql" else "{}"
+    file = tmp_path / "jobs.yaml"
+    file.write_text(
+        f"""
+connectors:
+  from: {{type: {source}, settings: {{{SETTING[source]}: "${{{VARIABLES[source]}}}"}}}}
+  to: {{type: {destination}, settings: {{{SETTING[destination]}: "${{{VARIABLES[destination]}}}"}}}}
+  storage: {{type: s3}}
+jobs:
+  binary: {{type: transfer, source: from, destination: storage, source_target: {table},
+    destination_target: {bucket}/{key}}}
+  export:
+    type: transfer
+    source: from
+    destination: storage
+    source_target: >-
+      SELECT {quoted} FROM {table}
+    field_types: {types}
+    destination_target: {bucket}/{key}
+  import: {{type: transfer, source: storage, destination: to, source_target: {bucket}/{key},
+    destination_target: {copy}}}
+""",
+        encoding="utf-8",
+    )
+    from multids.connectors.s3 import S3Connector
+
+    storage = S3Connector()
+    try:
+        failed = multids("run", str(file), "binary")
+        assert failed.returncode == 1 and "holds binary data" in failed.stderr, failed.stderr
+        assert [name async for name in storage.list_keys(bucket, prefix=key)] == []
+
+        for job in ("export", "import"):
+            result = multids("run", str(file), job)
+            assert result.returncode == 0 and "copied 2 records" in result.stdout, result.stderr
+        assert multids("compare", str(file), "import").returncode == 0
+        whole = await compare(*connectors, source_target=table, destination_target=copy, fields=list(full))
+        assert whole.equal, [difference.values for difference in whole.differences]
     finally:
         await storage.delete_object(bucket, key)
         await storage.close()

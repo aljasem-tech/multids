@@ -81,7 +81,7 @@ def _jobs(args: argparse.Namespace) -> int:
             return asyncio.run(check(file))
         if args.command == "compare":
             return asyncio.run(compare_jobs(file, args.job, show_values=args.show_values, output=args.output))
-        return asyncio.run(run(file, args.job, dry_run=args.dry_run, output=args.output))
+        return asyncio.run(run(file, args.job, dry_run=args.dry_run, output=args.output, parallel=args.parallel))
     except KeyboardInterrupt:
         return 130
     except asyncio.CancelledError:
@@ -103,7 +103,10 @@ def main(argv: list[str] | None = None) -> int:
     validate.add_argument("config")
     run = commands.add_parser("run", help="run the jobs of a file, one after the other")
     run.add_argument("file", help="a YAML or JSON file with connectors and jobs")
-    run.add_argument("job", nargs="?", help="run only this job")
+    run.add_argument("job", nargs="?", help="run only this job, or job/table for one of its tables")
+    run.add_argument(
+        "--parallel", type=int, default=1, metavar="N", help="copy N tables of a job with many tables at once"
+    )
     run.add_argument("--dry-run", action="store_true", help="read and convert the records, but change nothing")
     compare = commands.add_parser("compare", help="compare source and destination of the jobs, and change nothing")
     compare.add_argument("file", help="a YAML or JSON file with connectors and jobs")

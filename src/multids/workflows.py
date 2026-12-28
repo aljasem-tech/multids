@@ -33,7 +33,7 @@ from typing import (
 from .contracts import SchemaDescription
 from .interfaces import Readable, Writable
 from .models import ValidationError, from_dict, to_dict
-from .schema import PERMISSIVE, STRICT, _coerce_value, validate_records
+from .schema import PERMISSIVE, STRICT, _coerce_value, is_query, validate_records
 
 T = TypeVar("T")
 
@@ -881,7 +881,7 @@ async def _iter_batches(
 
 async def _source_query(source: Any, target: Any) -> Any:
     """Return a query for the name of a table, because the SQL connectors read queries. Keep every other target."""
-    if not isinstance(target, str) or any(map(str.isspace, target)) or not hasattr(source, "_quote_identifier"):
+    if not isinstance(target, str) or is_query(target) or not hasattr(source, "_quote_identifier"):
         return target
     schema = await _discover_schema(source, target)
     return f"SELECT * FROM {target}" if schema is not None and schema.fields else target

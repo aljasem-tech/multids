@@ -254,9 +254,31 @@ def split_bulk_insert_args(
 
 
 def split_table_name(target: str, default_schema: str | None = None) -> tuple[str | None, str]:
-    """Split ``schema.table`` into its parts, using ``default_schema`` when unqualified."""
-    schema, _, table = target.rpartition(".")
-    return (schema or default_schema), table
+    """Split ``schema.table`` into its parts, using ``default_schema`` when unqualified.
+
+    A part can be quoted as in SQL: ``"Order"``, `` `Order` `` or ``[Order]``. The quotes are removed.
+    """
+    parts = _NAME_PART.findall(target)
+    if ".".join(parts) != target:
+        schema, _, table = target.rpartition(".")
+        return (schema or default_schema), table
+    *schemas, table = map(_unquote, parts)
+    return (".".join(schemas) or default_schema), table
+
+
+def is_query(target: str) -> bool:
+    """Return whether ``target`` is a query, not the name of a table. Only a quoted name can contain spaces."""
+    unquoted = _NAME_PART.sub(lambda part: "" if part[0][0] in '"`[' else part[0], target.strip())
+    return any(map(str.isspace, unquoted))
+
+
+_NAME_PART = re.compile(r'"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[^."`\[\]]+')
+
+
+def _unquote(part: str) -> str:
+    if part[0] not in '"`[':
+        return part
+    return part[1:-1].replace(part[-1] * 2, part[-1])
 
 
 def map_sql_type(data_type: str | None) -> str:

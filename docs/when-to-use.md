@@ -9,7 +9,8 @@ decide whether it fits your task.
   a failure.
 - **Loading files into a database or a search index**, for example JSON Lines or Parquet from S3, Azure or Google Cloud
   into OpenSearch.
-- **Keeping a copy up to date**, by copying new and changed rows every few minutes.
+- **Keeping a copy up to date**, by copying new and changed rows every few minutes, for one table or
+  [all tables of a database](jobs.md#many-tables).
 - **Services that use several data sources** and want the same method names, error types, retries and timeouts for all
   of them.
 - **Scripts and jobs that need no extra infrastructure.** It is a library: there is no server, scheduler or agent.

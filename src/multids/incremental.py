@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, Optional
 
 from .contracts import SchemaDescription
+from .schema import is_query as _is_query
 from .workflows import (
     UPSERT,
     FileCheckpointStore,
@@ -134,10 +135,6 @@ class _ChangedRecords:
                 yield record
         finally:
             await _close_source(records)
-
-
-def _is_query(target: str) -> bool:
-    return any(char.isspace() for char in target.strip())
 
 
 def _start(saved: Any, initial: Any, overlap: Any) -> Any:

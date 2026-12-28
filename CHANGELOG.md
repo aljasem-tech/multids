@@ -10,16 +10,20 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - **New columns in the source:** `on_new_column` of `transfer()`, `sync_changes()` and jobs decides whether a column that the destination does not have is an error, is ignored, or is added. `add_columns()` does the same separately. `multids check` names columns that differ or have become too small.
+- **Many tables in one job:** `tables: ["*"]` with names or patterns, and `exclude`, copies, syncs, compares or checks all of them. Each table has its own state, lock, retries and line in the output. `multids run --parallel N` copies several at once.
+- **JSON Lines files in jobs:** a `transfer` job reads and writes `.jsonl` and `.ndjson` files, like Parquet files.
+- `multids check` also finds tables without a primary key, and types that `create_table` does not know, before the first run.
 - Python 3.14 and 3.15.
 
 ### Changed
 
-- **Newer versions of other packages can be installed next to multids:** SQLAlchemy 2.1, asyncmy 0.3, httpx 0.28 and later, aiofiles 24 and later. The oldest and newest versions are now tested every week.
-- Some minimum versions were too low to work and are now correct: pydantic 2.4, asyncmy 0.2.12 and psycopg2-binary 2.9.5.
+- **Newer versions of other packages can be installed next to multids:** SQLAlchemy 2.1, httpx 0.28 and later, aiofiles 24 and later. The oldest and newest versions are now tested every week.
+- Some minimum versions were too low to work and are now correct: pydantic 2.4, asyncmy 0.2.12, greenlet 2.0.1 and psycopg2-binary 2.9.5.
 
 ### Fixed
 
 - **The async PostgreSQL connector could not read a table that was changed while it was connected**, for example after a column was added. The first read on each connection failed.
+- Names of tables that need quotes, such as `"Order"` or `` `my table` ``, did not work in `transfer()`, `create_table()` and other functions that look up the columns.
 
 ## [1.10.0] - 2026-12-28
 

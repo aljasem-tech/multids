@@ -38,7 +38,8 @@ jobs:
 |---------|--------------|
 | `multids check jobs.yaml` | Tests every connector and whether the tables of the jobs exist, and explains what is wrong. It changes nothing. |
 | `multids run jobs.yaml` | Runs all jobs in the order of the file. A job that fails does not stop the others. |
-| `multids run jobs.yaml orders` | Runs one job. |
+| `multids run jobs.yaml orders` | Runs one job. `shop/customers` runs one table of a job with [many tables](#many-tables). |
+| `multids run jobs.yaml --parallel 4` | Copies up to four tables of a job with many tables at once. |
 | `multids compare jobs.yaml` | [Compares source and destination](#compare) of the jobs that copy records, or of one job. It changes nothing. |
 | `multids run jobs.yaml --dry-run` | Reads and converts all records and shows how many would be copied or deleted, and the statement for a new table. It changes nothing, not even the state file. |
 
@@ -94,7 +95,7 @@ A job can have options for the comparison:
 
 ## Connectors
 
-A job reads from `mysql`, `postgres`, `mssql`, `athena`, `opensearch` or a [Parquet file](#parquet-files), and writes to all of
+A job reads from `mysql`, `postgres`, `mssql`, `athena`, `opensearch` or a [file](#files), and writes to all of
 them except `athena`. The settings are the parameters of the connector:
 
 | Type | Usual settings |
@@ -123,7 +124,8 @@ settings:
 
 ## Jobs
 
-Every job needs `type`, `source`, `destination`, `source_target` and `destination_target`. A source target is the name of a
+Every job needs `type`, `source`, `destination`, `source_target` and `destination_target`, or [`tables`](#many-tables) instead of
+the targets. A source target is the name of a
 table or index, or a query. Everything else is optional unless the table says so, and works like the parameter of the same
 name in Python:
 
@@ -146,6 +148,40 @@ name in Python:
   `add` would run.
 - **OpenSearch as source** returns the fields of each document, and its ID as `_id`. Rename it for a SQL table with
   `schema_mapping: {_id: id}`.
+
+### Many tables
+
+With `tables`, one job does the same for many tables of a database:
+
+```yaml
+jobs:
+  shop:
+    type: sync_changes
+    source: shop
+    destination: warehouse
+    tables: ["*"]                          # or names: [orders, customers, "invoice_*"]
+    exclude: ["tmp_*", sessions]
+    destination_target: staging.{table}    # the default is {table}
+    cursor_field: updated_at
+    state_path: /var/lib/multids/{table}.json
+    create_table: true
+    on_new_column: add
+```
+
+- **Patterns:** `*` stands for any characters and `?` for one. Upper and lower case are the same. A name without a schema means
+  the default schema; `sales.*` means all tables of another one. Views are only copied if you write their full name.
+- **`{table}`** stands for the name of the table. `destination_target`, `state_path` and `checkpoint_path` must contain it,
+  because each table needs its own. All other options are the same for every table. If a table needs others, exclude it and
+  give it its own job.
+- **Each table is reported on its own**, as `shop/orders`, or with `"table": "orders"` in the JSON output. It also has its own
+  lock, `timeout` and `retries`. A table that fails does not stop the others. New tables are found in every run.
+- **`multids check` lists the tables** and names those that cannot be copied, for example because they have no primary key.
+- **Names** are quoted, so a table can be called `order`. If the destination is PostgreSQL and the source another database,
+  the new names are in lower case.
+- **`--parallel N`** copies several tables at once. It helps most if the databases are slow to answer. If they are not, one
+  Python process soon does as much as it can: in our test with two local databases, four tables at once were about 25%
+  faster than one, and eight not faster than four. Each needs about 4 MB more memory. The number never exceeds what
+  `pool_max_size` of the connectors allows. Jobs always run one after the other.
 
 ### Timeouts and retries
 
@@ -170,10 +206,15 @@ The lock is a file next to `state_path` or `checkpoint_path`. It therefore also 
 directory, if the file system supports locks. Jobs without such a file are only protected on the same computer. On
 Kubernetes, also set `concurrencyPolicy: Forbid`. The `.lock` files are empty or a few bytes long, and stay.
 
-## Parquet files
+## Files
 
-A `transfer` job can read a Parquet file, or write one. It needs `multids[parquet]`. The target is
-`bucket/path/name.parquet`, or a path for `local`:
+A `transfer` job can read a file, or write one. The target is `bucket/path/name.parquet`, or a path for `local`. The ending
+decides about the format:
+
+- **Parquet** (`.parquet`) keeps the types of the columns. It needs `multids[parquet]`.
+- **[JSON Lines](#json-lines-files)** (`.jsonl` or `.ndjson`) has one JSON object in each line.
+
+### Parquet files
 
 ```yaml
 connectors:
@@ -207,5 +248,15 @@ jobs:
 - JSON columns and UUIDs become text, because Parquet has no types for them that every tool reads.
 - `batch_size` is the number of records in memory (10,000), and `destination_kwargs: {compression: zstd}` sets another
   compression than `snappy`.
+
+### JSON Lines files
+
+Use them like Parquet files, with these differences:
+
+- **The file has no types.** `create_table` and `on_new_column: add` are therefore not possible when you load it. The values are
+  converted to the types of the destination table.
+- Decimals and times are written as text, so that they stay exact. JSON columns become part of the object.
+- **Binary data is an error**, because JSON cannot hold it. Use Parquet, or a query without these columns. If a query returns a
+  MySQL `BIT(1)`, set its type: `field_types: {active: boolean}`.
 
 For own conversions with a `transform` function, write a [program](recipes.md).

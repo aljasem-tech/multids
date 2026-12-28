@@ -94,7 +94,7 @@ services:
 | OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.15       | Bulk, scroll pagination, large loads, failure recovery |
 | Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.15       | Reading and rotation; each database is also tested with a changed password |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
-| Comparisons and files | PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together | 3.11 | Planted differences in each direction, Parquet exports and imports, jobs that are started twice, killed or time out |
+| Comparisons and files | PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together | 3.11 | Planted differences in each direction, many tables in one job, Parquet and JSON Lines files, jobs that are started twice, killed or time out |
 | Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs, and the Docker Compose example |
 
 The `Database Versions` and `Dependency Versions` workflows test the other [versions](#tested-versions) every week.

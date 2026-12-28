@@ -441,6 +441,9 @@ multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml
 multids compare jobs.yaml          # find records that are missing or different
 ```
 
+One job can copy [every table of a database](docs/jobs.md#many-tables), add new columns, and read or write Parquet and JSON
+Lines files.
+
 Other commands work with local files:
 
 ```bash

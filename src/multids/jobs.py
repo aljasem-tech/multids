@@ -21,19 +21,28 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Iterator, Literal, Mapping, Optional, Sequence, Union
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from ._locks import JobIsRunningError, job_lock, lock_path
 from .comparison import Comparison, compare
 from .config import _ASYNC_CONNECTOR_REGISTRY, _ENV_SUB, _read_file, _substitute_in_dict, connector_from_config_section
-from .contracts import SchemaDescription
+from .contracts import SchemaDescription, SchemaField
 from .deletions import sync_deletions
 from .errors import ConnectorConnectionError, ConnectorDependencyError, ConnectorError, ConnectorOperationError
 from .incremental import _is_query, sync_changes
+from .jsonlines import JsonLinesSource, write_json_lines
 from .parquet import ParquetSource, _write_file, arrow_types, named_types
-from .schema import _coerce_value, dump_json
-from .tables import _column_changes
-from .workflows import TransferResult, _apply_schema_mapping, _close_source, _discover_schema, _source_query, transfer
+from .schema import _coerce_value, dump_json, duration_text
+from .tables import MSSQL, MYSQL, POSTGRES, _column_changes, _find_tables, _Table
+from .workflows import (
+    TransferResult,
+    _apply_schema_mapping,
+    _close_source,
+    _create_destination,
+    _discover_schema,
+    _source_query,
+    transfer,
+)
 
 __all__ = ["JobFile", "SyncChangesJob", "SyncDeletionsJob", "TransferJob", "check", "compare_jobs", "load_jobs", "run"]
 
@@ -93,6 +102,10 @@ class CreateTableOptions(BaseModel):
     column_types: Optional[dict[str, str]] = None
 
 
+#: Stands for the name of a table in a job with ``tables``.
+_TABLE = "{table}"
+
+
 class _Job(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,15 +114,38 @@ class _Job(BaseModel):
     source_target: str
     destination_target: str
     source_kwargs: Optional[dict[str, Any]] = None
+    #: Names or patterns of tables, instead of ``source_target``. The job does the same for each of them, and
+    #: ``{table}`` in the other options stands for the name.
+    tables: Optional[Annotated[list[str], Field(min_length=1)]] = None
+    #: Names or patterns of tables that ``tables`` matches, but the job must not touch.
+    exclude: Annotated[list[str], Field(min_length=1)] = []
     #: How long one attempt may take.
     timeout: Optional[Annotated[Duration, Field(gt=timedelta(0))]] = None
     #: How often to try again after a failure of a database or the network, or a timeout.
     retries: int = Field(0, ge=0)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _targets_of_tables(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        if data.get("tables") is None:
+            if "exclude" in data:
+                raise ValueError("exclude needs tables")
+            return data
+        if "source_target" in data:
+            raise ValueError("use either tables or source_target")
+        data = {"destination_target": _TABLE, **data, "source_target": _TABLE}
+        for name in ("destination_target", "state_path", "checkpoint_path"):
+            if isinstance(data.get(name), str) and _TABLE not in data[name]:
+                raise ValueError(f"{name} must contain {_TABLE}, because every table needs its own")
+        return data
+
     def options(self) -> dict[str, Any]:
         """Return the options that are set, without the connectors and the type."""
         return self.model_dump(
-            exclude={"type", "source", "destination", "timeout", "retries", "compare"}, exclude_unset=True
+            exclude={"type", "source", "destination", "timeout", "retries", "compare", "tables", "exclude"},
+            exclude_unset=True,
         )
 
 
@@ -282,6 +318,8 @@ _ONLY_FOR_TABLES = {"write_mode", "checkpoint_path", "create_table", "on_new_col
 
 def _check_options(job: Job, source: str, destination: str) -> None:
     """Raise ``ValueError`` for options that do not work together."""
+    if job.tables is not None and source not in _SQL:
+        raise ValueError(f"tables needs a database as source: {', '.join(_SQL)}")
     for kind, target in ((source, job.source_target), (destination, job.destination_target)):
         if kind in _FILES:
             if not isinstance(job, TransferJob):
@@ -296,6 +334,9 @@ def _check_options(job: Job, source: str, destination: str) -> None:
 
 
 def _check_table_options(job: _CopyJob, source: str, destination: str) -> None:
+    if source in _FILES and _is_json_lines(job.source_target) and (job.create_table or job.on_new_column == "add"):
+        option = "create_table" if job.create_table else "on_new_column: add"
+        raise ValueError(f"{option} is not possible for a JSON Lines file, because it has no types; create the table")
     if job.create_table:
         if not {source, destination} <= {*_SQL, *_FILES} or (source in _SQL and _is_query(job.source_target)):
             raise ValueError(f"create_table needs a table, not a query, and {', '.join(_SQL)}")
@@ -308,10 +349,18 @@ def _check_table_options(job: _CopyJob, source: str, destination: str) -> None:
         raise ValueError("retries need write_mode: upsert, because another attempt could store records twice")
 
 
+#: The endings of files with one JSON object in each line.
+_JSON_LINES = (".jsonl", ".ndjson")
+
+
+def _is_json_lines(target: str) -> bool:
+    return target.lower().endswith(_JSON_LINES)
+
+
 def _split_file(kind: str, target: str) -> tuple[tuple[str, ...], str]:
     """Return the arguments before the path, which is the bucket, and the path of a file."""
-    if not target.lower().endswith(".parquet"):
-        raise ValueError(f"{target!r} must be the name of a file that ends with .parquet")
+    if not target.lower().endswith((".parquet", *_JSON_LINES)):
+        raise ValueError(f"{target!r} must be the name of a file that ends with .parquet, .jsonl or .ndjson")
     if kind == "local":
         return (), target
     bucket, slash, path = target.partition("/")
@@ -429,7 +478,36 @@ class _LocalFile:
             temporary.unlink(missing_ok=True)
 
 
-async def _records_for_file(job: TransferJob, source: Any, schema: Optional[SchemaDescription]) -> AsyncIterator[Any]:
+def _json_value(name: str, value: Any, column: Optional[SchemaField]) -> Any:
+    """Return a value that JSON can hold."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        # As text it could not be told from other text, and would be stored wrongly when the file is loaded.
+        raise ValueError(
+            f"the column {name!r} holds binary data, which JSON Lines cannot store; "
+            "use a .parquet file, or set its type with field_types if it is not binary"
+        )
+    if isinstance(value, timedelta):
+        return duration_text(value)
+    if column is not None and column.multids_type == "json" and isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _file_value(name: str, value: Any, job: TransferJob, column: Optional[SchemaField], json_lines: bool) -> Any:
+    """Return the value that belongs to the type of the column."""
+    if job.auto_convert:
+        if name in (job.field_types or {}):
+            value = _coerce_value((job.field_types or {})[name], value)
+        elif column is not None and column.multids_type in ("boolean", "datetime"):
+            value = _coerce_value(column.multids_type, value, native_type=column.type)
+        elif column is not None and column.multids_type == "json" and not json_lines:
+            value = value if isinstance(value, (str, type(None))) else dump_json(value)
+    return _json_value(name, value, column) if json_lines else value
+
+
+async def _records_for_file(
+    job: TransferJob, source: Any, schema: Optional[SchemaDescription], json_lines: bool = False
+) -> AsyncIterator[Any]:
     """Yield the records of the source with the values that belong to the types of the columns."""
     renamed = job.schema_mapping or {}
     fields = {renamed.get(field.name, field.name): field for field in (schema.fields if schema else ())}
@@ -437,31 +515,37 @@ async def _records_for_file(job: TransferJob, source: Any, schema: Optional[Sche
     try:
         async for record in records:
             record = _apply_schema_mapping(record, renamed)
-            if job.auto_convert:
-                for name, value in record.items():
-                    column = fields.get(name)
-                    if name in (job.field_types or {}):
-                        record[name] = _coerce_value((job.field_types or {})[name], value)
-                    elif column is not None and column.multids_type in ("boolean", "datetime"):
-                        record[name] = _coerce_value(column.multids_type, value, native_type=column.type)
-                    elif (
-                        column is not None
-                        and column.multids_type == "json"
-                        and not isinstance(value, (str, type(None)))
-                    ):
-                        record[name] = dump_json(value)
-            yield record
+            yield {name: _file_value(name, value, job, fields.get(name), json_lines) for name, value in record.items()}
     finally:
         await _close_source(records)
 
 
+async def _write_parquet(
+    job: TransferJob, destination: Any, records: AsyncIterator[Any], args: tuple[str, ...], types: dict[str, Any]
+) -> int:
+    options = {"compression": "snappy", **(job.destination_kwargs or {})}
+    unknown = options.keys() - {"compression"}
+    if unknown:
+        raise ValueError(f"a file has no option {min(unknown)!r} in destination_kwargs; use compression")
+    size = job.batch_size if "batch_size" in job.model_fields_set else 10_000
+    try:
+        return await _write_file(destination, records, args, None, types, size, options["compression"])
+    except ValueError as exc:
+        raise ValueError(
+            str(exc).replace("pass a schema with a suitable type", "set its type with field_types")
+        ) from exc
+
+
 async def _export(job: TransferJob, kind: str, source: Any, destination: Any, dry_run: bool) -> _Outcome:
-    """Write the records to a Parquet file. It appears when it is complete."""
+    """Write the records to a file. It appears when it is complete."""
+    json_lines = _is_json_lines(job.destination_target)
+    if json_lines and job.destination_kwargs:
+        raise ValueError("a JSON Lines file has no options in destination_kwargs")
     schema = None
     if hasattr(source, "_quote_identifier") and not _is_query(job.source_target):
         schema = await source.discover_schema(job.source_target)
     types: dict[str, Any] = {}
-    if job.auto_convert:
+    if job.auto_convert and not json_lines:
         renamed = job.schema_mapping or {}
         if schema is not None:
             types = {renamed.get(name, name): type for name, type in arrow_types(schema).items()}
@@ -470,21 +554,14 @@ async def _export(job: TransferJob, kind: str, source: Any, destination: Any, dr
         destination = _Discard()
     elif kind == "local":
         destination = _LocalFile(destination)
-    options = {"compression": "snappy", **(job.destination_kwargs or {})}
-    unknown = options.keys() - {"compression"}
-    if unknown:
-        raise ValueError(f"a file has no option {min(unknown)!r} in destination_kwargs; use compression")
     if hasattr(source, "search_after"):
         source = _Documents(source)
-    size = job.batch_size if "batch_size" in job.model_fields_set else 10_000
     bucket, path = _split_file(kind, job.destination_target)
-    records = _records_for_file(job, source, schema)
-    try:
-        count = await _write_file(destination, records, (*bucket, path), None, types, size, options["compression"])
-    except ValueError as exc:
-        raise ValueError(
-            str(exc).replace("pass a schema with a suitable type", "set its type with field_types")
-        ) from exc
+    records = _records_for_file(job, source, schema, json_lines)
+    if json_lines:
+        count = await write_json_lines(destination, records, *bucket, path)
+    else:
+        count = await _write_parquet(job, destination, records, (*bucket, path), types)
     return _Outcome(f"{'would copy' if dry_run else 'copied'} {_count(count)}", {"records": count})
 
 
@@ -559,6 +636,8 @@ def _source(job: Job, file: JobFile, connections: _Connections) -> Any:
     kind = file.connector_type(job.source)
     if kind not in _FILES:
         return connections[job.source]
+    if _is_json_lines(job.source_target):
+        return _JsonLinesFile(connections[job.source], *_split_file(kind, job.source_target)[0])
     return _ParquetFile(connections[job.source], *_split_file(kind, job.source_target)[0])
 
 
@@ -573,6 +652,86 @@ class _ParquetFile(ParquetSource):
 
     def read(self, target: str, /, **params: Any) -> AsyncIterator[dict[str, Any]]:
         return super().read(self._path(target), **params)
+
+
+class _JsonLinesFile(JsonLinesSource):
+    """A JSON Lines source whose target still begins with the bucket, and whose lines are all objects."""
+
+    async def read(self, target: str, /, **params: Any) -> AsyncIterator[dict[str, Any]]:
+        number = 0
+        async for record in super().read(target.partition("/")[2] if self._args else target, **params):
+            number += 1
+            if not isinstance(record, dict):
+                raise ValueError(f"record {number} of {target!r} is not a JSON object")
+            yield record
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """What runs and is reported on its own: a job, or one table of a job."""
+
+    name: str
+    job: Job
+    table: Optional[str] = None
+
+    @property
+    def label(self) -> str:
+        return self.name if self.table is None else f"{self.name}/{self.table}"
+
+
+def _in_path(name: str) -> str:
+    """Return a name that can be a part of the name of a file."""
+    return re.sub(r'[%\\/:*?"<>|]', lambda match: f"%{ord(match[0]):02X}", name)
+
+
+def _for_table(job: Job, table: _Table, file: JobFile, source: Any, destination: Any) -> Job:
+    """Return the job for one of its tables."""
+    kind, name = file.connector_type(job.destination), table.name
+    if kind in _FILES:
+        target = job.destination_target.replace(_TABLE, _in_path(name))
+    elif kind == "opensearch":
+        target = job.destination_target.replace(_TABLE, name.lower())
+    else:
+        schema, dot, last = job.destination_target.rpartition(".")
+        if _TABLE in schema:
+            raise ValueError(f"destination_target can contain {_TABLE} only in the name of the table")
+        last = last.replace(_TABLE, name)
+        if kind == "postgres" and file.connector_type(job.source) != "postgres":
+            last = last.lower()  # Other names would need quotes in every query.
+        target = f"{schema}{dot}{destination._quote_identifier(last)}"
+    changes: dict[str, Any] = {"source_target": table.quoted(source), "destination_target": target, "tables": None}
+    for option in ("state_path", "checkpoint_path"):
+        path = getattr(job, option, None)
+        if path is not None:
+            changes[option] = path.replace(_TABLE, _in_path(name))
+    return job.model_copy(update=changes)
+
+
+async def _units(name: str, file: JobFile, connections: _Connections, only: Optional[str] = None) -> list[_Unit]:
+    """Return the job, or one for each of its tables. ``only`` is the name of a single table."""
+    job = file.jobs[name]
+    if job.tables is None:
+        return [_Unit(name, job)]
+    source, destination = connections[job.source], connections[job.destination]
+    dialect = {"postgres": POSTGRES, "mysql": MYSQL, "mssql": MSSQL}[file.connector_type(job.source)]
+    units = [
+        _Unit(name, _for_table(job, table, file, source, destination), table.label)
+        for table in await _find_tables(source, dialect, job.tables, job.exclude)
+    ]
+    for option in ("destination_target", "state_path", "checkpoint_path"):
+        used: dict[str, _Unit] = {}
+        for unit in units:
+            value = getattr(unit.job, option, None)
+            if value is not None and used.setdefault(value.casefold(), unit) is not unit:
+                raise ValueError(
+                    f"{used[value.casefold()].table} and {unit.table} would use the same {option}: {value}"
+                )
+    if only is None:
+        return units
+    selected = [unit for unit in units if unit.table == only]
+    if not selected:
+        raise ValueError(f"the job has no table {only!r}; use one of {', '.join(str(unit.table) for unit in units)}")
+    return selected
 
 
 #: What to check for errors that new users often see, by a part of the message of the driver.
@@ -665,10 +824,13 @@ class _Report:
     def explain(self, exc: BaseException) -> str:
         return _explain(exc, self._secrets)
 
-    def finished(self, name: str, job: Job, started: float, attempts: int, outcome: _Outcome) -> None:
+    def finished(self, unit: _Unit, started: float, attempts: int, outcome: _Outcome) -> None:
         seconds = time.perf_counter() - started
         if self._json:
-            result: dict[str, Any] = {"job": name, "type": job.type, "status": outcome.status}
+            result: dict[str, Any] = {"job": unit.name}
+            if unit.table is not None:
+                result["table"] = unit.table
+            result |= {"type": unit.job.type, "status": outcome.status}
             if self._dry_run is not None:
                 result |= {"dry_run": self._dry_run, "attempts": attempts}
             result |= outcome.data
@@ -676,9 +838,9 @@ class _Report:
             result["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             print(json.dumps(result, default=str), flush=True)
         elif outcome.status in ("failed", "stopped"):
-            self.note(name, outcome.text)
+            self.note(unit.label, outcome.text)
         else:
-            print("\n".join([f"{name}: {outcome.text} in {seconds:.1f} s", *outcome.details]), flush=True)
+            print("\n".join([f"{unit.label}: {outcome.text} in {seconds:.1f} s", *outcome.details]), flush=True)
 
 
 def _lasting(exc: Exception) -> bool:
@@ -734,20 +896,65 @@ def _locked(name: str, job: Job, file: JobFile, report: _Report) -> Iterator[Non
         lock.__exit__(None, None, None)
 
 
-def _selected(file: JobFile, only: Optional[str]) -> list[str]:
-    if only is not None and only not in file.jobs:
-        raise ValueError(f"there is no job {only!r}; use one of {', '.join(file.jobs)}")
-    return [only] if only is not None else list(file.jobs)
+def _selected(file: JobFile, only: Optional[str]) -> tuple[list[str], Optional[str]]:
+    """Return the names of the jobs, and the table if ``only`` is ``job/table``."""
+    if only is None:
+        return list(file.jobs), None
+    if only in file.jobs:
+        return [only], None
+    name, _, table = only.partition("/")
+    if table and name in file.jobs and file.jobs[name].tables is not None:
+        return [name], table
+    raise ValueError(f"there is no job {only!r}; use one of {', '.join(file.jobs)}")
 
 
-async def run(file: JobFile, only: Optional[str] = None, *, dry_run: bool = False, output: str = "text") -> int:
+async def _run_unit(
+    unit: _Unit, file: JobFile, connections: _Connections, dry_run: bool, report: _Report, places: asyncio.Semaphore
+) -> bool:
+    """Run a job, or a job for one table, and print the result. Return whether it worked."""
+    async with places:
+        started, attempts = time.perf_counter(), 1
+        try:
+            with contextlib.nullcontext() if dry_run else _locked(unit.label, unit.job, file, report):
+                attempts, outcome = await _with_retries(unit.label, unit.job, file, connections, dry_run, report)
+        except JobIsRunningError as exc:
+            attempts, outcome = 0, _Outcome(f"failed: {exc}", {"error": str(exc)}, status="failed")
+        except asyncio.CancelledError:
+            report.finished(unit, started, attempts, _Outcome("stopped", {}, status="stopped"))
+            raise
+        report.finished(unit, started, attempts, outcome)
+        return outcome.status != "failed"
+
+
+def _places(job: Job, connections: _Connections, wanted: int) -> int:
+    """Return how many tables can be copied at once without using up the connections of a pool."""
+
+    def size(name: str) -> int:
+        config = getattr(connections[name], "_pool_config", None)
+        return config.max_size if config is not None else wanted
+
+    if job.source == job.destination:
+        # Each table reads with one connection or two, and somebody must be able to write.
+        return max(1, min(wanted, (size(job.source) - 1) // 2))
+    return min(wanted, size(job.source), size(job.destination))
+
+
+async def run(
+    file: JobFile, only: Optional[str] = None, *, dry_run: bool = False, output: str = "text", parallel: int = 1
+) -> int:
     """Run all jobs in the order of the file, or only one, and print a line for each.
 
     A job that fails does not stop the others. Returns 0 if all succeeded, and
     otherwise 1. A dry run reads and converts the records, but changes nothing.
     With ``output="json"``, each line is a JSON object.
+
+    ``only`` is the name of a job, or ``job/table`` for one table of a job with
+    ``tables``. ``parallel`` is how many tables of such a job are copied at
+    once. The jobs themselves always run one after the other.
     """
-    names, report = _selected(file, only), _Report(file, output, dry_run)
+    if parallel < 1:
+        raise ValueError("parallel must be at least 1")
+    (names, table), report = _selected(file, only), _Report(file, output, dry_run)
     connections, failed = _Connections(file), False
     async with _stoppable():
         try:
@@ -755,17 +962,24 @@ async def run(file: JobFile, only: Optional[str] = None, *, dry_run: bool = Fals
             for connector in dict.fromkeys(name for job in names for name in _used(file.jobs[job])):
                 _ = connections[connector]
             for name in names:
-                job, started, attempts = file.jobs[name], time.perf_counter(), 1
+                started = time.perf_counter()
                 try:
-                    with contextlib.nullcontext() if dry_run else _locked(name, job, file, report):
-                        attempts, outcome = await _with_retries(name, job, file, connections, dry_run, report)
-                except JobIsRunningError as exc:
-                    attempts, outcome = 0, _Outcome(f"failed: {exc}", {"error": str(exc)}, status="failed")
-                except asyncio.CancelledError:
-                    report.finished(name, job, started, attempts, _Outcome("stopped", {}, status="stopped"))
-                    raise
-                failed = failed or outcome.status == "failed"
-                report.finished(name, job, started, attempts, outcome)
+                    units = await _units(name, file, connections, table)
+                except Exception as exc:
+                    error, failed = report.explain(exc), True
+                    outcome = _Outcome(f"failed: {error}", {"error": error}, status="failed")
+                    report.finished(_Unit(name, file.jobs[name]), started, 1, outcome)
+                    continue
+                number = _places(file.jobs[name], connections, parallel) if len(units) > 1 else 1
+                if len(units) > number and number < parallel:
+                    report.note(name, f"only {number} at once, because pool_max_size does not allow more connections")
+                places = asyncio.Semaphore(number)
+                async with asyncio.TaskGroup() as group:
+                    tasks = [
+                        group.create_task(_run_unit(unit, file, connections, dry_run, report, places))
+                        for unit in units
+                    ]
+                failed = failed or not all(task.result() for task in tasks)
         finally:
             await connections.close()
     return 1 if failed else 0
@@ -876,6 +1090,18 @@ def _comparison_outcome(result: Comparison, show_values: bool) -> _Outcome:
     return _Outcome(text, data, details, status="different")
 
 
+async def _compare_unit(unit: _Unit, file: JobFile, connections: _Connections, show_values: bool) -> _Outcome:
+    job = unit.job
+    assert isinstance(job, _CopyJob)
+    source, destination = _source(job, file, connections), connections[job.destination]
+    options = await _compare_options(job, source, destination)
+    copied, ignored = await _ignored_columns(job, source, destination)
+    if ignored and options.get("fields") is None:
+        options["fields"] = copied
+    result = await compare(source, destination, **options, limit=_EXAMPLES)
+    return _comparison_outcome(replace(result, not_compared=(*result.not_compared, *ignored)), show_values)
+
+
 async def compare_jobs(
     file: JobFile, only: Optional[str] = None, *, show_values: bool = False, output: str = "text"
 ) -> int:
@@ -884,7 +1110,7 @@ async def compare_jobs(
     Prints the number of differences and examples of keys, and the values only
     with ``show_values``. Returns 0 if all are equal, and otherwise 1.
     """
-    names, report = _selected(file, only), _Report(file, output)
+    (names, table), report = _selected(file, only), _Report(file, output)
     if only is None:
         names = [name for name in names if _comparable(file.jobs[name], file)]
     if not names or not _comparable(file.jobs[names[0]], file):
@@ -893,22 +1119,23 @@ async def compare_jobs(
     async with _stoppable():
         try:
             for name in names:
-                job, started = file.jobs[name], time.perf_counter()
-                assert isinstance(job, _CopyJob)
+                started = time.perf_counter()
                 try:
-                    source, destination = _source(job, file, connections), connections[job.destination]
-                    options = await _compare_options(job, source, destination)
-                    copied, ignored = await _ignored_columns(job, source, destination)
-                    if ignored and options.get("fields") is None:
-                        options["fields"] = copied
-                    result = await compare(source, destination, **options, limit=_EXAMPLES)
-                    result = replace(result, not_compared=(*result.not_compared, *ignored))
-                    outcome = _comparison_outcome(result, show_values)
+                    units = await _units(name, file, connections, table)
                 except Exception as exc:
-                    error = report.explain(exc)
+                    error, equal = report.explain(exc), False
                     outcome = _Outcome(f"failed: {error}", {"error": error}, status="failed")
-                equal = equal and outcome.status == "equal"
-                report.finished(name, job, started, 1, outcome)
+                    report.finished(_Unit(name, file.jobs[name]), started, 1, outcome)
+                    continue
+                for unit in units:
+                    started = time.perf_counter()
+                    try:
+                        outcome = await _compare_unit(unit, file, connections, show_values)
+                    except Exception as exc:
+                        error = report.explain(exc)
+                        outcome = _Outcome(f"failed: {error}", {"error": error}, status="failed")
+                    equal = equal and outcome.status == "equal"
+                    report.finished(unit, started, 1, outcome)
         finally:
             await connections.close()
     return 0 if equal else 1
@@ -983,6 +1210,22 @@ async def _table_problems(job: Job, source: Any, destination: Any, kind: str) ->
     if await _columns(destination, job.destination_target) == set() and not getattr(job, "create_table", False):
         advice = "" if isinstance(job, SyncDeletionsJob) else "; create it, or set create_table: true"
         problems.append(f"the destination table {job.destination_target!r} does not exist{advice}")
+    elif not problems and isinstance(job, _CopyJob) and job.create_table and kind in _SQL:
+        # Find a missing key or an unknown type before the first run.
+        options = job.options()["create_table"]
+        tables = job.source_target, job.destination_target
+        try:
+            await _create_destination(
+                source,
+                _DryRun(destination),
+                *tables,
+                options,
+                job.schema_mapping,
+                job.write_mode,
+                job.destination_kwargs,
+            )
+        except ValueError as exc:
+            problems.append(str(exc))
     if isinstance(job, SyncChangesJob) and _is_query(job.source_target):
         if job.initial is None or ":since" not in job.source_target:
             problems.append("a query needs the placeholder :since and the option initial")
@@ -1019,6 +1262,33 @@ async def _column_notes(job: Job, source: Any, destination: Any) -> tuple[list[s
     return problems, notes
 
 
+async def _check_unit(unit: _Unit, file: JobFile, connections: _Connections) -> tuple[list[str], list[str]]:
+    job = unit.job
+    source, destination = connections[job.source], connections[job.destination]
+    problems = await _table_problems(job, source, destination, file.connector_type(job.source))
+    if problems:
+        return problems, []
+    return await _column_notes(job, _source(job, file, connections), destination)
+
+
+async def _check_units(
+    name: str, file: JobFile, connections: _Connections, secrets: list[str]
+) -> list[tuple[str, list[str], list[str]]]:
+    """Return a label, the problems and the notes for the job, or for each of its tables."""
+    try:
+        units = await _units(name, file, connections)
+    except Exception as exc:
+        return [(f"job {name}", [_explain(exc, secrets)], [])]
+    results = []
+    for unit in units:
+        try:
+            problems, notes = await _check_unit(unit, file, connections)
+        except Exception as exc:
+            problems, notes = [_explain(exc, secrets)], []
+        results.append((f"job {unit.label}", problems, notes))
+    return results
+
+
 async def check(file: JobFile) -> int:
     """Test every connector and the tables of every job, and print the results.
 
@@ -1049,15 +1319,8 @@ async def check(file: JobFile) -> int:
             if unavailable:
                 report(f"job {name}", [f"not checked, because the connector {unavailable[0]} does not work"])
                 continue
-            notes: list[str] = []
-            try:
-                source, destination = connections[job.source], connections[job.destination]
-                problems = await _table_problems(job, source, destination, file.connector_type(job.source))
-                if not problems:
-                    problems, notes = await _column_notes(job, _source(job, file, connections), destination)
-            except Exception as exc:
-                problems = [_explain(exc, secrets)]
-            report(f"job {name}", problems, notes)
+            for label, problems, notes in await _check_units(name, file, connections, secrets):
+                report(label, problems, notes)
     finally:
         await connections.close()
     return 1 if failed else 0

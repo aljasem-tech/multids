@@ -3,6 +3,15 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.10 to 1.11
+
+No code and no job file has to change.
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| Packages | At least pydantic 2.4, asyncmy 0.2.12, greenlet 2.0.1 and psycopg2-binary 2.9.5 are required. Older versions were allowed, but did not work. | Nothing, `pip` installs them. |
+| `multids check` | It fails for jobs that would fail when they run: the destination lacks a column, or `create_table` finds no primary key or no type. | Correct the job, or set [`on_new_column`](workflows.md#when-the-source-gets-a-new-column). |
+
 ## From 1.9 to 1.10
 
 No code has to change. If you run jobs from a file:
