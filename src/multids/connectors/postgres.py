@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import aclosing
-from typing import Any, AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping
+from typing import Any, AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping, cast
 
 from ..contracts import (
     BulkWriteResult,
@@ -403,8 +403,9 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
 
     async def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
-        async for row in self.stream_records(target, **params):
-            yield row
+        async with aclosing(cast(Any, self.stream_records(target, **params))) as rows:
+            async for row in rows:
+                yield row
 
     async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
         """Write a single record to ``target`` table."""

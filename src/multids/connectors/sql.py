@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterator, Callable, Iterable, Mapping, TypeVar
+from contextlib import aclosing
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping, TypeVar, cast
 
 from ..contracts import (
     BulkWriteResult,
@@ -91,6 +92,14 @@ def engine_pool_options(url: Any, config: PoolConfig) -> dict[str, Any]:
     if issubclass(parsed.get_dialect().get_pool_class(parsed), QueuePool):
         options.update(pool_size=config.max_size, max_overflow=config.max_overflow, pool_timeout=config.pool_timeout)
     return options
+
+
+def _reads_to_the_end(engine: Any) -> bool:
+    """Tell whether the driver reads all remaining rows before a connection can be used again (MySQL).
+
+    That can be a whole table, and some driver versions fail instead. Closing the connection is cheaper.
+    """
+    return getattr(getattr(engine, "dialect", None), "name", None) in ("mysql", "mariadb")
 
 
 class SQLConnectorBase(AsyncConnectorContext, Connector):
@@ -230,14 +239,18 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
             telemetry=self.telemetry,
             retry_if=_is_connection_error,
         )
+        finished = False
         try:
             async for row in result.mappings():
                 yield dict(row)
+            finished = True
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             raise map_sqlalchemy_error(exc, operation="sql.fetch_rows") from exc
         finally:
+            if not finished and _reads_to_the_end(engine):
+                await conn.invalidate()
             await conn.close()
 
     async def execute(self, statement: str, /, **params: Any) -> WriteResult:
@@ -401,8 +414,9 @@ class SQLConnectorBase(AsyncConnectorContext, Connector):
 
     async def read(self, target: str, /, **params: Any) -> Any:
         """Stream query results as record mappings."""
-        async for row in self.stream_records(target, **params):
-            yield row
+        async with aclosing(cast(Any, self.stream_records(target, **params))) as rows:
+            async for row in rows:
+                yield row
 
     async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
         """Write a single record to ``target`` table."""

@@ -11,7 +11,7 @@ from typing import Any, AsyncIterable, AsyncIterator, Iterable, Mapping
 
 from .interfaces import Readable, Writable
 from .schema import dump_json
-from .workflows import iter_records
+from .workflows import _close_source, iter_records
 
 __all__ = ["JsonLinesSource", "read_json_lines", "write_json_lines"]
 
@@ -34,13 +34,17 @@ async def read_json_lines(source: Readable, *args: Any, **kwargs: Any) -> AsyncI
     """
     remainder = b""
     number = 0
-    async for chunk in source.read_stream(*args, **kwargs):
-        lines = (remainder + chunk).split(b"\n") if b"\n" in chunk else [remainder + chunk]
-        remainder = lines.pop()
-        for line in lines:
-            number += 1
-            if line.strip():
-                yield _parse(line, number)
+    chunks = source.read_stream(*args, **kwargs)
+    try:
+        async for chunk in chunks:
+            lines = (remainder + chunk).split(b"\n") if b"\n" in chunk else [remainder + chunk]
+            remainder = lines.pop()
+            for line in lines:
+                number += 1
+                if line.strip():
+                    yield _parse(line, number)
+    finally:
+        await _close_source(chunks)
     if remainder.strip():
         yield _parse(remainder, number + 1)
 

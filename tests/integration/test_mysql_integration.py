@@ -10,8 +10,11 @@ failure recovery.
 
 from __future__ import annotations
 
+import asyncio
+import gc
 import os
 import uuid
+from typing import Any
 
 import pytest
 
@@ -123,3 +126,25 @@ async def test_mysql_colons_inside_strings():
         assert list(sync.fetch_rows(query, name="v:w")) == expected
     finally:
         sync.close()
+
+
+async def test_a_stream_that_is_closed_early_returns_its_connection():
+    connector = _connector()
+    if connector is None:
+        pytest.skip("Set MULTIDS_MYSQL_URL to run real MySQL integration tests")
+
+    numbers = "WITH RECURSIVE n AS (SELECT 1 AS id UNION ALL SELECT id + 1 FROM n WHERE id < 900) "
+    problems: list[str] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _, context: problems.append(context["message"]))
+    try:
+        for stream in (connector.read, connector.fetch_rows):
+            rows: Any = stream(numbers + "SELECT a.id, REPEAT('x', 200) AS t FROM n a JOIN n b ON b.id <= 100")
+            assert len((await anext(rows))["t"]) == 200
+            await rows.aclose()
+            assert connector._get_engine().pool.checkedout() == 0
+            assert [row async for row in connector.read("SELECT 1 AS ok")] == [{"ok": 1}]
+        gc.collect()
+        await asyncio.sleep(0)
+        assert problems == []
+    finally:
+        await connector.close()

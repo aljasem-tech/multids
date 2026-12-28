@@ -659,11 +659,13 @@ class _JsonLinesFile(JsonLinesSource):
 
     async def read(self, target: str, /, **params: Any) -> AsyncIterator[dict[str, Any]]:
         number = 0
-        async for record in super().read(target.partition("/")[2] if self._args else target, **params):
-            number += 1
-            if not isinstance(record, dict):
-                raise ValueError(f"record {number} of {target!r} is not a JSON object")
-            yield record
+        source: Any = super().read(target.partition("/")[2] if self._args else target, **params)
+        async with contextlib.aclosing(source) as records:
+            async for record in records:
+                number += 1
+                if not isinstance(record, dict):
+                    raise ValueError(f"record {number} of {target!r} is not a JSON object")
+                yield record
 
 
 @dataclass(frozen=True)

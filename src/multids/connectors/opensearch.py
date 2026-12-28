@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import aclosing
 from typing import Any, AsyncIterable, AsyncIterator, Callable, Dict, Iterable, List, Mapping, Optional, cast
 from urllib.parse import quote
 
@@ -661,8 +662,9 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
     async def read(self, target: str, /, **params: Any) -> Any:
         """Stream search hits from ``target`` index."""
         body = params.pop("body", {"query": {"match_all": {}}})
-        async for hit in self.scroll(target, body, **params):
-            yield hit
+        async with aclosing(cast(Any, self.scroll(target, body, **params))) as hits:
+            async for hit in hits:
+                yield hit
 
     async def write(self, target: str, data: Any, /, **kwargs: Any) -> WriteResult:
         """Index a single document into ``target`` index."""

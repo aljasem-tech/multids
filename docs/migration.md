@@ -9,7 +9,7 @@ No code and no job file has to change.
 
 | Area | What changed | What to do |
 |------|--------------|------------|
-| Packages | At least pydantic 2.4, asyncmy 0.2.12, greenlet 2.0.1, psycopg2-binary 2.9.5 and pyarrow 17 are required, because older versions did not work, and aioboto3 11.3 and boto3 1.28.17, because older ones ignore `AWS_ENDPOINT_URL`. | Nothing, `pip` installs them. |
+| Packages | At least pydantic 2.4, asyncmy 0.2.17, greenlet 2.0.1, psycopg2-binary 2.9.5 and pyarrow 17 are required, because older versions did not work, and aioboto3 11.3 and boto3 1.28.17, because older ones ignore `AWS_ENDPOINT_URL`. | Nothing, `pip` installs them. |
 | `multids check` | It fails for jobs that would fail when they run: the destination lacks a column, or `create_table` finds no primary key or no type. | Correct the job, or set [`on_new_column`](workflows.md#when-the-source-gets-a-new-column). |
 
 ## From 1.9 to 1.10
