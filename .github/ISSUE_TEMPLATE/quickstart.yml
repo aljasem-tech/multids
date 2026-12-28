@@ -42,7 +42,7 @@ body:
     id: system
     attributes:
       label: Operating system, Python version and multids version
-      placeholder: Windows 11, Python 3.12, multids 1.9.0
+      placeholder: Windows 11, Python 3.12, multids 1.10.0
   - type: textarea
     id: goal
     attributes:
