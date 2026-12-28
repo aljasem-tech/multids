@@ -905,6 +905,8 @@ async def _create_destination(
         "destination_target": dst_target,
         "schema_mapping": schema_mapping,
     }
+    if hasattr(source, "describe_file"):
+        source._keep_file = True  # The transfer reads the same file next.
     preview = await create(source, destination, **tables, **options, dry_run=True)
     if preview.existed:
         return

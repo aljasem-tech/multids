@@ -21,6 +21,7 @@ env:
     tests/integration/test_transfer_integration.py
     tests/integration/test_incremental_integration.py
     tests/integration/test_deletions_integration.py
+    tests/integration/test_comparison_integration.py
 
 jobs:
   sql:

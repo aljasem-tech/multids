@@ -22,7 +22,8 @@ SETTING = {"postgres": "dsn", "mysql": "url", "mssql": "dsn"}
 
 def multids(*args: str) -> subprocess.CompletedProcess:
     command = [sys.executable, "-m", "multids.cli", *args]
-    return subprocess.run(command, capture_output=True, text=True, timeout=90, encoding="utf-8")
+    environment = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    return subprocess.run(command, capture_output=True, text=True, timeout=90, encoding="utf-8", env=environment)
 
 
 class Shop:

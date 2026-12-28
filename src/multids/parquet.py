@@ -14,13 +14,24 @@ import uuid
 from numbers import Integral
 from typing import Any, AsyncIterable, AsyncIterator, Callable, Iterable, Mapping, Optional, Sequence, TypeVar
 
+from .contracts import SchemaDescription, SchemaField
 from .errors import ConnectorDependencyError
 from .interfaces import Readable, Writable
+from .schema import _native_name, map_sql_type
 from .workflows import iter_records
 
 __all__ = ["ParquetSource", "read_parquet", "write_parquet"]
 
 _CHUNK_SIZE = 1024 * 1024
+_BATCH_SIZE = 10_000
+#: The name of Parquet files in a ``SchemaDescription``.
+BACKEND = "parquet"
+
+#: SQL types whose values the drivers return as text. Others, such as arrays, get their type from the values.
+_TEXT = frozenset(
+    "char varchar nchar nvarchar character text tinytext mediumtext longtext ntext enum set uuid uniqueidentifier xml "
+    "name".split()
+) | {"character varying"}
 
 T = TypeVar("T")
 
@@ -63,19 +74,36 @@ def _to_records(batch: Any) -> list[dict[str, Any]]:
     return [dict(zip(names, values)) for values in zip(*columns)]
 
 
-def _open_batches(pa: Any, file: Any, columns: Optional[Sequence[str]], batch_size: int) -> Any:
+def _open_file(pa: Any, file: Any) -> Any:
     try:
-        parquet = pa.parquet.ParquetFile(file)
+        return pa.parquet.ParquetFile(file)
     except pa.ArrowInvalid as exc:
         raise ValueError(f"not a valid Parquet file: {exc}") from exc
+
+
+def _open_batches(pa: Any, file: Any, columns: Optional[Sequence[str]], batch_size: int) -> Any:
+    parquet = _open_file(pa, file)
     missing = [name for name in columns or () if name not in parquet.schema_arrow.names]
     if missing:
         raise ValueError(f"the Parquet file has no column {', '.join(map(repr, missing))}")
     return parquet.iter_batches(batch_size=batch_size, columns=None if columns is None else list(columns))
 
 
+async def _download(source: Readable, args: tuple[Any, ...], kwargs: Mapping[str, Any]) -> Any:
+    """Copy an object to a temporary file, which is deleted when it is closed."""
+    file = tempfile.TemporaryFile()
+    try:
+        async for chunk in source.read_stream(*args, **kwargs):
+            await _in_thread(file.write, chunk)
+        file.seek(0)
+    except BaseException:
+        file.close()
+        raise
+    return file
+
+
 async def read_parquet(
-    source: Readable, *args: Any, columns: Optional[Sequence[str]] = None, batch_size: int = 10_000, **kwargs: Any
+    source: Readable, *args: Any, columns: Optional[Sequence[str]] = None, batch_size: int = _BATCH_SIZE, **kwargs: Any
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield each row of a Parquet file as a dictionary.
 
@@ -85,11 +113,14 @@ async def read_parquet(
     """
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than zero")
+    _pyarrow()
+    async for record in _read_file(await _download(source, args, kwargs), columns, batch_size):
+        yield record
+
+
+async def _read_file(file: Any, columns: Optional[Sequence[str]], batch_size: int) -> AsyncIterator[dict[str, Any]]:
     pa = _pyarrow()
-    with tempfile.TemporaryFile() as file:
-        async for chunk in source.read_stream(*args, **kwargs):
-            await _in_thread(file.write, chunk)
-        file.seek(0)
+    with file:
         batches = await _in_thread(_open_batches, pa, file, columns, batch_size)
 
         def read_next() -> Optional[list[dict[str, Any]]]:
@@ -105,6 +136,96 @@ async def read_parquet(
                 return
             for record in records:
                 yield record
+
+
+def _describe_column(pa: Any, field: Any) -> SchemaField:  # noqa: C901
+    """Describe a column with the names of SQL types, which ``create_table`` understands."""
+    types, kind = pa.types, field.type
+    if types.is_dictionary(kind):
+        kind = kind.value_type
+    options: dict[str, Any] = {}
+    if types.is_uint64(kind):
+        name, options["unsigned"] = "bigint", True
+    elif types.is_int64(kind) or types.is_uint32(kind):
+        name = "bigint"
+    elif types.is_int32(kind) or types.is_uint16(kind):
+        name = "int"
+    elif types.is_integer(kind):
+        name = "smallint"
+    elif types.is_floating(kind):
+        name = "double precision"
+    elif types.is_decimal(kind):
+        name, options["precision"], options["scale"] = "decimal", kind.precision, kind.scale
+    elif types.is_boolean(kind):
+        name = "boolean"
+    elif types.is_string(kind) or types.is_large_string(kind):
+        name = "text"
+    elif types.is_fixed_size_binary(kind):
+        name, options["length"] = "varbinary", kind.byte_width
+    elif types.is_binary(kind) or types.is_large_binary(kind):
+        name = "bytea"
+    elif types.is_date(kind):
+        name = "date"
+    elif types.is_time(kind):
+        name = "time"
+    elif types.is_timestamp(kind):
+        name = "timestamp" if kind.tz is None else "timestamp with time zone"
+    elif types.is_nested(kind):
+        name = "json"
+    else:
+        name = str(kind)  # create_table asks for a type.
+    return SchemaField(field.name, name, map_sql_type(name), field.nullable, **options)
+
+
+def named_types(field_types: Mapping[str, str]) -> dict[str, Any]:
+    """Return the pyarrow types for multids types. The type of decimal numbers depends on the values."""
+    pa = _pyarrow()
+    known = {
+        "integer": pa.int64(),
+        "boolean": pa.bool_(),
+        "string": pa.string(),
+        "json": pa.string(),
+        "bytes": pa.binary(),
+        "datetime": pa.timestamp("us"),
+    }
+    return {name: known[kind] for name, kind in field_types.items() if kind in known}
+
+
+def arrow_types(schema: SchemaDescription) -> dict[str, Any]:  # noqa: C901
+    """Return the pyarrow types for the columns of a SQL table. Columns without a certain type are left out."""
+    pa = _pyarrow()
+    result: dict[str, Any] = {}
+    for field in schema.fields:
+        native, kind = _native_name(field.type), field.multids_type
+        if schema.backend == "mssql" and native in ("timestamp", "rowversion"):
+            result[field.name] = pa.binary()
+        elif native == "year" or kind == "integer":
+            result[field.name] = pa.decimal128(20, 0) if field.unsigned and native == "bigint" else pa.int64()
+        elif native in ("money", "smallmoney") and schema.backend == "mssql":
+            result[field.name] = pa.decimal128(19, 4)
+        elif native in ("decimal", "numeric"):
+            precision, scale = field.precision, field.scale or 0
+            if precision is not None and 0 <= scale <= precision <= 76:
+                result[field.name] = (pa.decimal128 if precision <= 38 else pa.decimal256)(precision, scale)
+        elif kind == "decimal" and native != "money":
+            result[field.name] = pa.float64()
+        elif native == "bit" and schema.backend == "sql" and (field.precision or 1) > 1:
+            result[field.name] = pa.binary()
+        elif kind == "boolean":
+            result[field.name] = pa.bool_()
+        elif kind == "bytes":
+            result[field.name] = pa.binary()
+        elif native == "date":
+            result[field.name] = pa.date32()
+        elif native in ("time", "time without time zone"):
+            result[field.name] = pa.time64("us")
+        elif native in ("timestamp with time zone", "timestamptz", "datetimeoffset"):
+            result[field.name] = pa.timestamp("us", tz="UTC")
+        elif kind == "datetime" and native != "time with time zone":
+            result[field.name] = pa.timestamp("us")
+        elif kind == "json" or native in _TEXT:
+            result[field.name] = pa.string()
+    return result
 
 
 def _plain(value: Any) -> Any:
@@ -165,12 +286,14 @@ def _check_values(types: Any, name: str, values: list[Any], kind: Any) -> None:
         _check_values(types, name, items, kind.value_type)
 
 
-def _to_table(pa: Any, records: list[Mapping[str, Any]], schema: Any) -> Any:
-    """Build a table from records. Without a schema, it is taken from these records."""
-    names = list(dict.fromkeys(name for record in records for name in record))
+def _to_table(pa: Any, records: list[Mapping[str, Any]], schema: Any, types: Mapping[str, Any]) -> Any:
+    """Build a table from records. Without a schema, it is taken from ``types`` and from these records."""
+    names = list(dict.fromkeys(name for record in records for name in record)) if records else list(types)
     columns = {name: [_plain(record.get(name)) for record in records] for name in names}
     if schema is None:
-        schema = pa.schema([(name, _column_type(pa, name, values)) for name, values in columns.items()])
+        schema = pa.schema(
+            [(name, types.get(name) or _column_type(pa, name, values)) for name, values in columns.items()]
+        )
     unknown = [name for name in names if name not in schema.names]
     if unknown:
         raise ValueError(f"column {unknown[0]!r} is not in the schema; pass a schema that contains every column")
@@ -191,14 +314,15 @@ def _to_table(pa: Any, records: list[Mapping[str, Any]], schema: Any) -> Any:
 class _Writer:
     """Writes batches of records to a file. The first batch sets the schema, unless there is one."""
 
-    def __init__(self, pa: Any, file: Any, schema: Any, compression: str):
+    def __init__(self, pa: Any, file: Any, schema: Any, types: Mapping[str, Any], compression: str):
         self._pa, self._file, self._schema, self._compression = pa, file, schema, compression
+        self._types = types
         self._writer: Any = None
 
     def write(self, records: list[Mapping[str, Any]]) -> None:
         if not records and self._writer is not None:
             return
-        table = _to_table(self._pa, records, self._schema)
+        table = _to_table(self._pa, records, self._schema, self._types)
         try:
             if self._writer is None:
                 self._schema = table.schema
@@ -217,7 +341,7 @@ async def write_parquet(
     records: Iterable[Mapping[str, Any]] | AsyncIterable[Mapping[str, Any]],
     *args: Any,
     schema: Any = None,
-    batch_size: int = 10_000,
+    batch_size: int = _BATCH_SIZE,
     compression: str = "snappy",
 ) -> int:
     """Write records to one Parquet file, and return the number of records.
@@ -230,12 +354,25 @@ async def write_parquet(
     fit raises ``ValueError``. The upload starts when the file is complete, so
     an error in the records leaves nothing at the destination.
     """
+    return await _write_file(destination, records, args, schema, {}, batch_size, compression)
+
+
+async def _write_file(
+    destination: Writable,
+    records: Iterable[Mapping[str, Any]] | AsyncIterable[Mapping[str, Any]],
+    args: tuple[Any, ...],
+    schema: Any,
+    types: Mapping[str, Any],
+    batch_size: int,
+    compression: str,
+) -> int:
+    """Do the work of :func:`write_parquet`. ``types`` holds the types of the columns that are known."""
     if batch_size <= 0:
         raise ValueError("batch_size must be greater than zero")
     pa = _pyarrow()
     count = 0
     with tempfile.TemporaryFile() as file:
-        writer = _Writer(pa, file, schema, compression)
+        writer = _Writer(pa, file, schema, types, compression)
         try:
             batch: list[Mapping[str, Any]] = []
             async for record in iter_records(records):
@@ -276,7 +413,32 @@ class ParquetSource:
         self._connector = connector
         self._args = args
         self._columns = columns
+        #: Whether ``describe_file`` keeps the file for the following ``read``. Set by ``transfer``.
+        self._keep_file = False
+        self._files: dict[str, Any] = {}
+
+    async def describe_file(self, target: str, /) -> SchemaDescription:
+        """Return the columns of the file ``target``, for :func:`multids.create_table`."""
+        pa = _pyarrow()
+        file = self._files.pop(target, None) or await _download(self._connector, (*self._args, target), {})
+        try:
+            schema = (await _in_thread(_open_file, pa, file)).schema_arrow
+        except BaseException:
+            file.close()
+            raise
+        if self._keep_file:
+            file.seek(0)
+            self._files[target] = file
+        else:
+            file.close()
+        wanted = schema.names if self._columns is None else self._columns
+        fields = tuple(_describe_column(pa, field) for field in schema if field.name in wanted)
+        return SchemaDescription(target=target, backend=BACKEND, fields=fields)
 
     def read(self, target: str, /, **params: Any) -> AsyncIterator[dict[str, Any]]:
         """Yield the rows of the file ``target``."""
-        return read_parquet(self._connector, *self._args, target, **{"columns": self._columns, **params})
+        options = {"columns": self._columns, **params}
+        file = self._files.pop(target, None)
+        if file is not None:
+            return _read_file(file, options["columns"], options.get("batch_size", _BATCH_SIZE))
+        return read_parquet(self._connector, *self._args, target, **options)

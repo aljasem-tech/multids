@@ -191,7 +191,7 @@ class _Column:
         self._single = native in ("real", "float4") or (backend == "sql" and native == "float")
         kind = stored.multids_type if stored is not None else ""
         self._time = kind == "datetime"
-        self._boolean = kind == "boolean"
+        self._boolean = "boolean" in {field.multids_type for field in (stored, source) if field is not None}
         time_tolerance, number_tolerance = tolerances
         self.tolerance: Any = None
         if self._time and time_tolerance:

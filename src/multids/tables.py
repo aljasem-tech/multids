@@ -18,6 +18,7 @@ __all__ = ["TableCreation", "create_table"]
 POSTGRES = "postgres"
 MYSQL = "mysql"
 MSSQL = "mssql"
+PARQUET = "parquet"
 _NAMES = {POSTGRES: "PostgreSQL", MYSQL: "MySQL", MSSQL: "SQL Server"}
 
 #: Integer types with the range they need. "tinyint" is unsigned in SQL Server, so it needs more than 8 bits.
@@ -182,12 +183,16 @@ def _dialect(connector: Any, schema: Optional[SchemaDescription], role: str) -> 
         return backend
     if backend == "sql" and getattr(connector, "_quote_char", None) == "`":
         return MYSQL
+    if backend == PARQUET and role == "source":
+        return PARQUET
     raise ValueError(
         f"create_table does not support {type(connector).__name__} as {role}; use PostgreSQL, MySQL or SQL Server"
     )
 
 
 async def _describe(connector: Any, target: str, role: str) -> tuple[str, SchemaDescription]:
+    if role == "source" and hasattr(connector, "describe_file"):  # ParquetSource
+        return PARQUET, await connector.describe_file(target)
     if any(char.isspace() for char in target.strip()):
         raise ValueError(f"create_table needs the name of a table as {role}_target, not a query")
     discover = getattr(connector, "discover_schema", None)
@@ -220,7 +225,8 @@ async def create_table(
     """Create ``destination_target`` with the columns and the primary key of ``source_target``.
 
     A table that exists already is never changed or dropped. Both connectors
-    can be async or sync, and must be PostgreSQL, MySQL or SQL Server.
+    can be async or sync, and must be PostgreSQL, MySQL or SQL Server. The
+    source can also be a :class:`multids.parquet.ParquetSource`.
 
     Each column gets a type that can hold all values of the source. If there is
     none, or if it is not certain, ``ValueError`` names the column, and you

@@ -1,13 +1,14 @@
 """The ``multids`` command: jobs from a file, and small operations on local files.
 
-Exit codes: 0 for success, 1 if a job or a check failed, 2 if the command or the file is wrong, and 130 or 143 if the
-program was stopped with Ctrl+C or SIGTERM.
+Exit codes: 0 for success, 1 if a job or a check failed or a comparison found differences, 2 if the command or the file
+is wrong, and 130 or 143 if the program was stopped with Ctrl+C or SIGTERM.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import logging
 import sys
@@ -64,17 +65,23 @@ async def _copy(source: str, destination: str) -> int:
 
 def _jobs(args: argparse.Namespace) -> int:
     from .errors import ConnectorError
-    from .jobs import STOPPED, check, load_jobs, run
+    from .jobs import STOPPED, check, compare_jobs, load_jobs, run
 
     # The errors are printed once, at the end. Without a handler, Python would also print each retry.
     logging.getLogger("multids").addHandler(logging.NullHandler())
+    for stream in (sys.stdout, sys.stderr):
+        # Names and values can have characters that the encoding of a Windows console does not know.
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(errors="backslashreplace")
     if not sys.warnoptions:
         warnings.simplefilter("ignore")  # Drivers warn when a job is stopped.
     try:
         file = load_jobs(args.file)
         if args.command == "check":
             return asyncio.run(check(file))
-        return asyncio.run(run(file, args.job, dry_run=args.dry_run))
+        if args.command == "compare":
+            return asyncio.run(compare_jobs(file, args.job, show_values=args.show_values, output=args.output))
+        return asyncio.run(run(file, args.job, dry_run=args.dry_run, output=args.output))
     except KeyboardInterrupt:
         return 130
     except asyncio.CancelledError:
@@ -98,10 +105,16 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("file", help="a YAML or JSON file with connectors and jobs")
     run.add_argument("job", nargs="?", help="run only this job")
     run.add_argument("--dry-run", action="store_true", help="read and convert the records, but change nothing")
+    compare = commands.add_parser("compare", help="compare source and destination of the jobs, and change nothing")
+    compare.add_argument("file", help="a YAML or JSON file with connectors and jobs")
+    compare.add_argument("job", nargs="?", help="compare only the tables of this job")
+    compare.add_argument("--show-values", action="store_true", help="also print the values that differ")
+    for command in (run, compare):
+        command.add_argument("--output", choices=("text", "json"), default="text", help="json: one object per line")
     check = commands.add_parser("check", help="test the connections and tables of a file with jobs")
     check.add_argument("file", help="a YAML or JSON file with connectors and jobs")
     args = parser.parse_args(argv)
-    if args.command in ("run", "check"):
+    if args.command in ("run", "check", "compare"):
         return _jobs(args)
 
     try:

@@ -209,7 +209,7 @@ JOB = TRANSFER + "}\n"
         ("", "section 'jobs'"),
         ("  copy: {type: move}", "job 'copy' needs a type: transfer, sync_changes, sync_deletions"),
         (JOB.replace("source: shop", "source: shpo"), "there is no connector 'shpo'; use one of shop, warehouse"),
-        (JOB.replace("source: shop", "source: files"), "s3 cannot be the source of a job"),
+        (JOB.replace("source: shop", "source: files"), "must be the name of a file that ends with .parquet"),
         (JOB.replace("}", ", batchsize: 5}"), "batchsize: Extra inputs are not permitted"),
         (JOB.replace("}", ", batch_size: 0}"), "batch_size: Input should be greater than 0"),
         (JOB.replace(", source_target: t", ""), "source_target: Field required"),
