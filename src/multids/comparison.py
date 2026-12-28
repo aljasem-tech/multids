@@ -20,7 +20,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Iterable, Iterator, 
 from .contracts import SchemaDescription, SchemaField
 from .errors import ConnectorOperationError
 from .incremental import _is_query
-from .schema import _coerce_value, _native_name, split_document_id
+from .schema import _coerce_value, _native_name, duration_text, split_document_id
 from .workflows import (
     _apply_schema_mapping,
     _close_source,
@@ -164,6 +164,8 @@ def _as_document(value: Any) -> Any:
         return base64.b64encode(bytes(value)).decode("ascii")
     if isinstance(value, (date, time)):
         return value.isoformat()
+    if isinstance(value, timedelta):
+        return duration_text(value)
     return value
 
 

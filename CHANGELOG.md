@@ -17,6 +17,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `TIME` values of MySQL could not be written to OpenSearch.
+- When OpenSearch rejects documents, the error names the reason and the field.
 - `multids` commands could stop with an error on Windows if a message contained characters that the console cannot show.
 - The benchmark table of the support page showed the speed of upserts from before 1.8.0.
 

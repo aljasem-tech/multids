@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -547,7 +548,16 @@ def dump_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, default=_json_default)
 
 
+def duration_text(value: timedelta) -> str:
+    """Return a duration as text. MySQL returns ``TIME`` values as durations, which can be negative or above a day."""
+    seconds, fraction = divmod(abs(value) // timedelta(microseconds=1), 1_000_000)
+    text = f"{seconds // 3600:02}:{seconds // 60 % 60:02}:{seconds % 60:02}"
+    return f"{'-' if value < timedelta(0) else ''}{text}{f'.{fraction:06}' if fraction else ''}"
+
+
 def _document_default(value: Any) -> Any:
+    if isinstance(value, timedelta):
+        return duration_text(value)
     if isinstance(value, Decimal):
         return int(value) if value.is_finite() and value == value.to_integral_value() else float(value)
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -594,6 +604,21 @@ def bulk_index_lines(
     if routing_field and routing_field in document:
         action["routing"] = document[routing_field]
     return json.dumps({"index": action}, ensure_ascii=False), dump_document(document)
+
+
+def bulk_index_error(response: Mapping[str, Any]) -> str:
+    """Describe the first document that OpenSearch rejected, without its values."""
+    failed = [action for item in response.get("items", []) for action in item.values() if action.get("error")]
+    if not failed:
+        return "OpenSearch rejected one or more bulk documents"
+    error = failed[0]["error"]
+    reason = error.get("reason", "") if isinstance(error, Mapping) else str(error)
+    cause = error.get("caused_by") if isinstance(error, Mapping) else None
+    if isinstance(cause, Mapping) and cause.get("type"):
+        reason = f"{reason} ({cause['type']})"
+    # OpenSearch quotes the value after the name of the field.
+    reason = re.sub(r"\. Preview of field's value: '.*'", "", reason, flags=re.DOTALL)
+    return f"OpenSearch rejected {len(failed)} bulk document{'' if len(failed) == 1 else 's'}: {reason}"
 
 
 def read_bulk_delete(response: Mapping[str, Any]) -> tuple[int, list[dict[str, Any]]]:

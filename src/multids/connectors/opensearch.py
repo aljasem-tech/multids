@@ -27,6 +27,7 @@ from ..errors import (
 from ..interfaces import AsyncConnectorContext, Connector
 from ..reliability import RetryConfig, run_operation
 from ..schema import (
+    bulk_index_error,
     bulk_index_lines,
     check_unique_sort,
     dump_document,
@@ -485,7 +486,7 @@ class OpenSearchConnector(AsyncConnectorContext, Connector):
             self._raise_for_status(r)
             result = r.json()
             if result.get("errors"):
-                raise ConnectorDataError("OpenSearch rejected one or more bulk documents")
+                raise ConnectorDataError(bulk_index_error(result))
             results.append(result)
 
         return results

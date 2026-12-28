@@ -134,6 +134,8 @@ async def test_opensearch(tables: Tables, backend: str):  # noqa: F811
     columns, special = SOURCES[backend.partition("-")[0]]
     table = await tables.make(backend, columns)
     skipped = {"txt", "medium", "raw"}  # Too long for one term.
+    if backend == "postgres-sync":
+        skipped.add("doc")  # psycopg2 returns an object, and OpenSearch rejects its list with a number and a text.
     full = {name: value for name, value in {**COMMON, **special}.items() if name not in skipped}
     await resolve(database.write_records(table, [{"code": code, **full} for code in "aAá"]))
     names = ", ".join(map(database._quote_identifier, ["code", *full]))

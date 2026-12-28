@@ -83,3 +83,24 @@ async def test_auth_headers_and_kwargs():
     oc2._client = dummy2
     await oc2.index_doc("idx", {"name": "y"}, id="1")
     assert any("auth" in call[2] for call in dummy2.calls)
+
+
+def test_rejected_documents_name_the_reason_and_not_the_value():
+    from multids.schema import bulk_index_error
+
+    reason = "failed to parse field [n] of type [long] in document with id '7'. Preview of field's value: 'secret'"
+    rejected = {"index": {"error": {"reason": reason, "caused_by": {"type": "illegal_argument_exception"}}}}
+    assert bulk_index_error({"items": [{"index": {"status": 201}}, rejected]}) == (
+        "OpenSearch rejected 1 bulk document: failed to parse field [n] of type [long] in document with id '7'"
+        " (illegal_argument_exception)"
+    )
+    assert bulk_index_error({"items": []}) == "OpenSearch rejected one or more bulk documents"
+
+
+def test_mysql_times_in_documents():
+    from datetime import timedelta
+
+    from multids.schema import dump_document
+
+    values = [timedelta(hours=1, microseconds=5), timedelta(0), -timedelta(hours=30, seconds=1)]
+    assert dump_document(values) == '["01:00:00.000005", "00:00:00", "-30:00:01"]'

@@ -28,6 +28,7 @@ from ...errors import (
 from ...interfaces import SyncConnector, SyncConnectorContext
 from ...reliability import RetryConfig, run_operation_sync
 from ...schema import (
+    bulk_index_error,
     bulk_index_lines,
     check_unique_sort,
     dump_document,
@@ -480,7 +481,7 @@ class SyncOpenSearchConnector(SyncConnectorContext, SyncConnector, SyncRecordRea
             self._raise_for_status(r)
             result = r.json()
             if result.get("errors"):
-                raise ConnectorDataError("OpenSearch rejected one or more bulk documents")
+                raise ConnectorDataError(bulk_index_error(result))
             results.append(result)
 
         return results
