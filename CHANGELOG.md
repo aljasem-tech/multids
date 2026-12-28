@@ -18,7 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **Newer versions of other packages can be installed next to multids:** SQLAlchemy 2.1, httpx 0.28 and later, aiofiles 24 and later. The oldest and newest versions are now tested every week.
-- Some minimum versions were too low to work and are now correct: pydantic 2.4, asyncmy 0.2.12, greenlet 2.0.1 and psycopg2-binary 2.9.5. aioboto3 11.3 and boto3 1.28.17 are required because older ones ignore `AWS_ENDPOINT_URL`.
+- Some minimum versions were too low to work and are now correct: pydantic 2.4, asyncmy 0.2.12, greenlet 2.0.1, psycopg2-binary 2.9.5 and pyarrow 17. aioboto3 11.3 and boto3 1.28.17 are required because older ones ignore `AWS_ENDPOINT_URL`.
 
 ### Fixed
 
