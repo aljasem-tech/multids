@@ -467,6 +467,16 @@ multids validate workflow.json
 
 ---
 
+## Give feedback
+
+Your experience decides what comes next. You do not need a finished analysis, a few sentences help:
+
+- [Report a problem](https://github.com/aljasem-tech/multids/issues/new?template=problem.yml), also if something was only slow or unclear
+- [Ask for a feature](https://github.com/aljasem-tech/multids/issues/new?template=feature.yml) that you need in a project
+- [Tell us about the quickstart](https://github.com/aljasem-tech/multids/issues/new?template=quickstart.yml), and where you got stuck
+
+---
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and the pull

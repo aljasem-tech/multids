@@ -1,0 +1,63 @@
+name: Report a problem
+description: Something failed, gave a wrong result, was slow, or was hard to understand
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Thank you for telling us. Short answers are fine. This page is public: please remove passwords, host names and
+        personal data from everything you paste.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - Data is wrong, missing or duplicated
+        - It fails with an error
+        - It hangs or is too slow
+        - It needs too much memory
+        - An error message or the documentation is unclear
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What did you want to do?
+      placeholder: Copy the changes of 40 tables from MySQL to PostgreSQL every hour
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code or job file
+      description: The smallest part that shows the problem, without passwords.
+      render: text
+  - type: textarea
+    id: output
+    attributes:
+      label: Full error message or output
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of multids, Python and the operating system
+      description: "`pip show multids` prints the version of multids."
+    validations:
+      required: true
+  - type: input
+    id: services
+    attributes:
+      label: Databases or storage, with their versions
+      placeholder: MySQL 8.4, PostgreSQL 17, S3
+  - type: input
+    id: size
+    attributes:
+      label: Roughly how much data?
+      placeholder: 3 million records, 12 columns

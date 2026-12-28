@@ -281,6 +281,12 @@ asyncio.run(main())
 
 See [Reliability & Observability](observability.md) for the full error hierarchy, retry policy, and telemetry.
 
+## Give feedback
+
+Did something not work, or was it unclear? [Tell us about the quickstart](https://github.com/aljasem-tech/multids/issues/new?template=quickstart.yml),
+[report a problem](https://github.com/aljasem-tech/multids/issues/new?template=problem.yml) or
+[ask for a feature](https://github.com/aljasem-tech/multids/issues/new?template=feature.yml). A few sentences are enough.
+
 ## Next steps
 
 - [Usage](usage.md) — deeper patterns for every backend, including multipart resume and pagination

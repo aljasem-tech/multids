@@ -1,0 +1,44 @@
+name: Ask for a feature
+description: Something you need is missing
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        We add what people need in real projects, so your use case helps more than a finished design. If somebody has already
+        asked for the same, please add your use case there: a second request counts. This page is public, so please leave
+        out passwords and personal data.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+      description: The task, not only the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today, and what is hard about it?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it look in multids?
+      description: Optional. An example of the code or the job file is enough.
+  - type: dropdown
+    id: use
+    attributes:
+      label: Do you use multids already?
+      options:
+        - Yes, in production
+        - Yes, in a project that is not in production yet
+        - I am trying it out
+        - Not yet, because this is missing
+    validations:
+      required: true
+  - type: input
+    id: services
+    attributes:
+      label: Databases or storage, and roughly how much data
+      placeholder: SQL Server to S3, 50 million records
