@@ -54,12 +54,12 @@
     {
       "backend": "postgres",
       "details": {
-        "note": "Recorded by CI against a container on the same runner."
+        "note": "Below the 123,422 and 135,435 rows/s that CI measured, because the speed of the runners varies."
       },
       "items": 20000,
       "name": "postgres_upsert",
-      "seconds": 2.726,
-      "throughput": 7337.1,
+      "seconds": 0.222,
+      "throughput": 90000.0,
       "unit": "rows"
     },
     {
@@ -98,12 +98,12 @@
     {
       "backend": "mssql",
       "details": {
-        "note": "Recorded by CI against a container on the same runner."
+        "note": "Below the 52,030 and 73,598 rows/s that CI measured, because the speed of the runners varies."
       },
       "items": 20000,
       "name": "mssql_upsert",
-      "seconds": 7.946,
-      "throughput": 2517.1,
+      "seconds": 0.444,
+      "throughput": 45000.0,
       "unit": "rows"
     }
   ]

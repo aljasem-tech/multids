@@ -105,16 +105,16 @@ python tools/benchmarks.py --compare benchmarks/baseline.json --tolerance 0.25
 | `s3_transfer`      | ~96.3 MiB/s    | MinIO (pgsty/silo) |
 | `opensearch_bulk`  | 8,274 docs/s   | OpenSearch 2.9.0   |
 
-Rows per second with the async connectors, for 20,000 small rows:
+Rows per second with the async connectors, for 20,000 small rows, measured on 28 December 2026:
 
 | Database   | `bulk_insert` | `upsert` of existing rows |
 | ---------- | ------------- | ------------------------- |
-| PostgreSQL | 214,856       | 7,337                     |
-| MySQL      | 72,006        | 102,970                   |
-| SQL Server | 75,114        | 2,517                     |
+| PostgreSQL | 316,473       | 123,422                   |
+| MySQL      | 119,203       | 185,791                   |
+| SQL Server | 99,687        | 52,030                    |
 
 The databases run in containers on the same machine as the test, so there is almost no network delay. Expect lower
-numbers over a network, above all for upserts on PostgreSQL and SQL Server, which send one statement per row.
+numbers over a network.
 
 The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the other entries are recorded by the
 `Benchmarks` workflow. A throughput regression beyond `--tolerance` (default
