@@ -90,7 +90,11 @@ jobs:
       - name: Create S3 bucket
         run: python -c "import boto3; boto3.client('s3').create_bucket(Bucket='multids-jobs')"
       - name: Run the unit tests
-        run: env -u AWS_ENDPOINT_URL pytest -q --ignore=tests/integration
+        # Without the services: some of these tests use them if they are configured.
+        run: >-
+          env -u AWS_ENDPOINT_URL -u MULTIDS_S3_TEST_BUCKET -u OPENSEARCH_URL
+          -u MULTIDS_POSTGRES_URL -u MULTIDS_MYSQL_URL -u MULTIDS_MSSQL_DSN
+          pytest -q --ignore=tests/integration
       - name: Run the live tests
         run: >-
           pytest tests/integration/test_postgres_integration.py

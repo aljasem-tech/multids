@@ -28,7 +28,8 @@ python = "^3.11"
 # The next major versions can change what multids uses in its own public functions.
 pyyaml = "^6.0"
 pydantic = "^2.4"
-aioboto3 = { version = ">=10.4", optional = true }
+# Older versions of the AWS packages ignore AWS_ENDPOINT_URL, and would connect to AWS instead of MinIO.
+aioboto3 = { version = ">=11.3", optional = true }
 sqlalchemy = { version = ">=2.0", optional = true }
 greenlet = { version = ">=2.0.1", optional = true }
 # asyncmy 0.3 rejects the usual login of MySQL 8 without TLS unless each user allows it in the URL.
@@ -36,7 +37,7 @@ asyncmy = { version = ">=0.2.12,<0.3", optional = true }
 aiofiles = { version = ">=23.1", optional = true }
 # httpx has announced incompatible changes for 1.0.
 httpx = { version = ">=0.27,<1.0", extras = ["http2"], optional = true }
-boto3 = { version = ">=1.24.59", optional = true }
+boto3 = { version = ">=1.28.17", optional = true }
 requests = { version = ">=2.31", optional = true }
 pymysql = { version = ">=1.1", optional = true }
 cryptography = { version = ">=41.0", optional = true }
