@@ -637,6 +637,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-the-source-gets-a-new-column" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the source gets a new column
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-only-what-has-changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1201,6 +1212,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#when-the-source-gets-a-new-column" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the source gets a new column
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#copy-only-what-has-changed" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1434,6 +1456,53 @@ be the name of a table, and both sides PostgreSQL, MySQL or SQL Server:</p>
 </ul>
 <p>In <code>transfer</code> and <code>sync_changes</code>, set these options with a dictionary:
 <code>create_table={"primary_key": ["order_no"], "column_types": {"total": "NUMERIC(12, 2)"}}</code>.</p>
+<h2 id="when-the-source-gets-a-new-column">When the source gets a new column<a class="headerlink" href="#when-the-source-gets-a-new-column" title="Permanent link">&para;</a></h2>
+<p>By default, multids sends every field to the database. If the destination table has no such column, the database rejects the
+record and the transfer stops. Choose something else with <code>on_new_column</code>, in <code>transfer</code>, <code>sync_changes</code> and jobs:</p>
+<table>
+<thead>
+<tr>
+<th>Value</th>
+<th>What happens with a field that has no column</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"error"</code></td>
+<td><code>ValueError</code> names it before the record is written.</td>
+</tr>
+<tr>
+<td><code>"ignore"</code></td>
+<td>It is left out, and named in <code>result.ignored_columns</code>.</td>
+</tr>
+<tr>
+<td><code>"add"</code></td>
+<td>The column is added first, and named in <code>result.added_columns</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>"add"</code> needs a table as source, not a query, the same databases as <code>create_table</code>, and no <code>transform</code>. To see or run the
+statement yourself, call <code>add_columns</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">add_columns</span>
+
+<span class="n">changes</span> <span class="o">=</span> <span class="k">await</span> <span class="n">add_columns</span><span class="p">(</span>
+    <span class="n">mysql</span><span class="p">,</span>
+    <span class="n">postgres</span><span class="p">,</span>
+    <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+    <span class="n">dry_run</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">changes</span><span class="o">.</span><span class="n">sql</span><span class="p">,</span> <span class="n">changes</span><span class="o">.</span><span class="n">unused</span><span class="p">,</span> <span class="n">changes</span><span class="o">.</span><span class="n">unsuitable</span><span class="p">)</span>
+</code></pre></div>
+<ul>
+<li><strong>Records that are already in the copy have no value in a new column</strong> until they are copied again. <code>sync_changes</code> copies
+  only records whose <code>cursor_field</code> changed. To fill the column, delete the state file and run it once more.</li>
+<li><strong>Nothing is ever dropped or changed.</strong> If the source loses a column, the old one stays, and new records have no value in
+  it. If it must not be empty, the database rejects them: allow empty values, or drop the column.</li>
+<li><strong>A column that has become too small is not changed.</strong> <code>changes.unsuitable</code> names the column and the reason, for example
+  after <code>VARCHAR(20)</code> became <code>VARCHAR(200)</code> in the source. Change its type in the destination yourself.</li>
+<li>A renamed column is a new one for multids. Rename it in the destination, too, or use <code>schema_mapping</code>.</li>
+</ul>
 <h2 id="copy-only-what-has-changed">Copy only what has changed<a class="headerlink" href="#copy-only-what-has-changed" title="Permanent link">&para;</a></h2>
 <p><code>sync_changes</code> copies the records that are new or changed since its last run. Run it as often as you like:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">sync_changes</span>

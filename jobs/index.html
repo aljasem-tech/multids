@@ -632,6 +632,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#many-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many tables
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#timeouts-and-retries" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -659,6 +670,18 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Files">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#parquet-files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -666,6 +689,22 @@
       
     </span>
   </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#json-lines-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Lines files
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1107,6 +1146,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#many-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Many tables
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#timeouts-and-retries" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1134,6 +1184,18 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Files">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
   <a href="#parquet-files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1141,6 +1203,22 @@
       
     </span>
   </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#json-lines-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        JSON Lines files
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1213,7 +1291,11 @@ Docker or Kubernetes. The <a href="../quickstart/">Quickstart</a> shows a comple
 </tr>
 <tr>
 <td><code>multids run jobs.yaml orders</code></td>
-<td>Runs one job.</td>
+<td>Runs one job. <code>shop/customers</code> runs one table of a job with <a href="#many-tables">many tables</a>.</td>
+</tr>
+<tr>
+<td><code>multids run jobs.yaml --parallel 4</code></td>
+<td>Copies up to four tables of a job with many tables at once.</td>
 </tr>
 <tr>
 <td><code>multids compare jobs.yaml</code></td>
@@ -1286,7 +1368,7 @@ differences, too. If deleted records are not removed by a <code>sync_deletions</
 <span class="w">      </span><span class="nt">destination_filter</span><span class="p">:</span><span class="w"> </span><span class="s">"region</span><span class="nv"> </span><span class="s">=</span><span class="nv"> </span><span class="s">'EU'"</span>
 </code></pre></div>
 <h2 id="connectors">Connectors<a class="headerlink" href="#connectors" title="Permanent link">&para;</a></h2>
-<p>A job reads from <code>mysql</code>, <code>postgres</code>, <code>mssql</code>, <code>athena</code>, <code>opensearch</code> or a <a href="#parquet-files">Parquet file</a>, and writes to all of
+<p>A job reads from <code>mysql</code>, <code>postgres</code>, <code>mssql</code>, <code>athena</code>, <code>opensearch</code> or a <a href="#files">file</a>, and writes to all of
 them except <code>athena</code>. The settings are the parameters of the connector:</p>
 <table>
 <thead>
@@ -1344,7 +1426,8 @@ value. If a password contains characters such as <code>@</code> or <code>/</code
 <span class="w">    </span><span class="nt">template</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">mysql+asyncmy://sync:{value}@shop.example.com:3306/shop</span>
 </code></pre></div>
 <h2 id="jobs">Jobs<a class="headerlink" href="#jobs" title="Permanent link">&para;</a></h2>
-<p>Every job needs <code>type</code>, <code>source</code>, <code>destination</code>, <code>source_target</code> and <code>destination_target</code>. A source target is the name of a
+<p>Every job needs <code>type</code>, <code>source</code>, <code>destination</code>, <code>source_target</code> and <code>destination_target</code>, or <a href="#many-tables"><code>tables</code></a> instead of
+the targets. A source target is the name of a
 table or index, or a query. Everything else is optional unless the table says so, and works like the parameter of the same
 name in Python:</p>
 <table>
@@ -1365,7 +1448,7 @@ name in Python:</p>
 </tr>
 <tr>
 <td><code>transfer</code> and <code>sync_changes</code></td>
-<td><a href="../workflows/#create-the-destination-table"><code>create_table</code></a>, <code>schema_mapping</code>, <code>field_types</code>, <code>batch_size</code>, <code>concurrency</code>, <code>auto_convert</code>, <code>destination_kwargs</code>, <code>source_kwargs</code></td>
+<td><a href="../workflows/#create-the-destination-table"><code>create_table</code></a>, <a href="../workflows/#when-the-source-gets-a-new-column"><code>on_new_column</code></a>, <code>schema_mapping</code>, <code>field_types</code>, <code>batch_size</code>, <code>concurrency</code>, <code>auto_convert</code>, <code>destination_kwargs</code>, <code>source_kwargs</code></td>
 </tr>
 <tr>
 <td><code>transfer</code> and <code>sync_changes</code> to a database</td>
@@ -1388,8 +1471,41 @@ name in Python:</p>
 <li><strong><code>overlap</code></strong> is a time such as <code>30s</code>, <code>10m</code>, <code>2h</code> or <code>1d</code>, or a number if the cursor is one.</li>
 <li><strong><code>initial</code></strong> can be a time without quotes: <code>initial: 2024-01-31 00:00:00</code>.</li>
 <li><strong><code>create_table</code></strong> is <code>true</code>, or has options: <code>create_table: {primary_key: [order_no], column_types: {total: "NUMERIC(12, 2)"}}</code>.</li>
+<li><strong><code>on_new_column</code></strong> is <code>error</code>, <code>ignore</code> or <code>add</code>. <code>multids check</code> names the columns that differ, and shows the statement that
+  <code>add</code> would run.</li>
 <li><strong>OpenSearch as source</strong> returns the fields of each document, and its ID as <code>_id</code>. Rename it for a SQL table with
   <code>schema_mapping: {_id: id}</code>.</li>
+</ul>
+<h3 id="many-tables">Many tables<a class="headerlink" href="#many-tables" title="Permanent link">&para;</a></h3>
+<p>With <code>tables</code>, one job does the same for many tables of a database:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">jobs</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">shop</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">sync_changes</span>
+<span class="w">    </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">shop</span>
+<span class="w">    </span><span class="nt">destination</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">warehouse</span>
+<span class="w">    </span><span class="nt">tables</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"*"</span><span class="p p-Indicator">]</span><span class="w">                          </span><span class="c1"># or names: [orders, customers, "invoice_*"]</span>
+<span class="w">    </span><span class="nt">exclude</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="s">"tmp_*"</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">sessions</span><span class="p p-Indicator">]</span>
+<span class="w">    </span><span class="nt">destination_target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">staging.{table}</span><span class="w">    </span><span class="c1"># the default is {table}</span>
+<span class="w">    </span><span class="nt">cursor_field</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">updated_at</span>
+<span class="w">    </span><span class="nt">state_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/var/lib/multids/{table}.json</span>
+<span class="w">    </span><span class="nt">create_table</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">true</span>
+<span class="w">    </span><span class="nt">on_new_column</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">add</span>
+</code></pre></div>
+<ul>
+<li><strong>Patterns:</strong> <code>*</code> stands for any characters and <code>?</code> for one. Upper and lower case are the same. A name without a schema means
+  the default schema; <code>sales.*</code> means all tables of another one. Views are only copied if you write their full name.</li>
+<li><strong><code>{table}</code></strong> stands for the name of the table. <code>destination_target</code>, <code>state_path</code> and <code>checkpoint_path</code> must contain it,
+  because each table needs its own. All other options are the same for every table. If a table needs others, exclude it and
+  give it its own job.</li>
+<li><strong>Each table is reported on its own</strong>, as <code>shop/orders</code>, or with <code>"table": "orders"</code> in the JSON output. It also has its own
+  lock, <code>timeout</code> and <code>retries</code>. A table that fails does not stop the others. New tables are found in every run.</li>
+<li><strong><code>multids check</code> lists the tables</strong> and names those that cannot be copied, for example because they have no primary key.</li>
+<li><strong>Names</strong> are quoted, so a table can be called <code>order</code>. If the destination is PostgreSQL and the source another database,
+  the new names are in lower case.</li>
+<li><strong><code>--parallel N</code></strong> copies several tables at once. It helps most if the databases are slow to answer. If they are not, one
+  Python process soon does as much as it can: in our test with two local databases, four tables at once were about 25%
+  faster than one, and eight not faster than four. Each needs about 4 MB more memory. The number never exceeds what
+  <code>pool_max_size</code> of the connectors allows. Jobs always run one after the other.</li>
 </ul>
 <h3 id="timeouts-and-retries">Timeouts and retries<a class="headerlink" href="#timeouts-and-retries" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30m</span>
@@ -1409,9 +1525,14 @@ of the operating system, so nothing has to be cleaned up after a crash.</p>
 <p>The lock is a file next to <code>state_path</code> or <code>checkpoint_path</code>. It therefore also works between containers that share this
 directory, if the file system supports locks. Jobs without such a file are only protected on the same computer. On
 Kubernetes, also set <code>concurrencyPolicy: Forbid</code>. The <code>.lock</code> files are empty or a few bytes long, and stay.</p>
-<h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
-<p>A <code>transfer</code> job can read a Parquet file, or write one. It needs <code>multids[parquet]</code>. The target is
-<code>bucket/path/name.parquet</code>, or a path for <code>local</code>:</p>
+<h2 id="files">Files<a class="headerlink" href="#files" title="Permanent link">&para;</a></h2>
+<p>A <code>transfer</code> job can read a file, or write one. The target is <code>bucket/path/name.parquet</code>, or a path for <code>local</code>. The ending
+decides about the format:</p>
+<ul>
+<li><strong>Parquet</strong> (<code>.parquet</code>) keeps the types of the columns. It needs <code>multids[parquet]</code>.</li>
+<li><strong><a href="#json-lines-files">JSON Lines</a></strong> (<code>.jsonl</code> or <code>.ndjson</code>) has one JSON object in each line.</li>
+</ul>
+<h3 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><span class="nt">connectors</span><span class="p">:</span>
 <span class="w">  </span><span class="nt">warehouse</span><span class="p">:</span>
 <span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgres</span>
@@ -1443,6 +1564,15 @@ Kubernetes, also set <code>concurrencyPolicy: Forbid</code>. The <code>.lock</co
 <li>JSON columns and UUIDs become text, because Parquet has no types for them that every tool reads.</li>
 <li><code>batch_size</code> is the number of records in memory (10,000), and <code>destination_kwargs: {compression: zstd}</code> sets another
   compression than <code>snappy</code>.</li>
+</ul>
+<h3 id="json-lines-files">JSON Lines files<a class="headerlink" href="#json-lines-files" title="Permanent link">&para;</a></h3>
+<p>Use them like Parquet files, with these differences:</p>
+<ul>
+<li><strong>The file has no types.</strong> <code>create_table</code> and <code>on_new_column: add</code> are therefore not possible when you load it. The values are
+  converted to the types of the destination table.</li>
+<li>Decimals and times are written as text, so that they stay exact. JSON columns become part of the object.</li>
+<li><strong>Binary data is an error</strong>, because JSON cannot hold it. Use Parquet, or a query without these columns. If a query returns a
+  MySQL <code>BIT(1)</code>, set its type: <code>field_types: {active: boolean}</code>.</li>
 </ul>
 <p>For own conversions with a <code>transform</code> function, write a <a href="../recipes/">program</a>.</p>
 

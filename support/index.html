@@ -721,6 +721,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#tested-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tested packages
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1068,6 +1079,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#tested-packages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tested packages
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -1134,7 +1156,7 @@
 
 <h1 id="support-matrix-and-compatibility">Support matrix and compatibility<a class="headerlink" href="#support-matrix-and-compatibility" title="Permanent link">&para;</a></h1>
 <h2 id="supported-python-versions">Supported Python versions<a class="headerlink" href="#supported-python-versions" title="Permanent link">&para;</a></h2>
-<p><code>multids</code> supports Python 3.11, 3.12, and 3.13. The project follows semantic versioning: breaking public API changes are
+<p><code>multids</code> supports Python 3.11 to 3.15. The project follows semantic versioning: breaking public API changes are
 released only in a new major version; supported APIs receive a deprecation notice for at least one minor release before
 removal.</p>
 <h2 id="connector-support">Connector support<a class="headerlink" href="#connector-support" title="Permanent link">&para;</a></h2>
@@ -1276,6 +1298,9 @@ clouds. Try them with your own account before you rely on them.</p>
 </table>
 <p>Versions in between should work, too. The weekly tests cover all value types, upserts, <code>create_table()</code>, transfers, incremental
 syncs, deletions and comparisons. MariaDB has no JSON type of its own, so its JSON columns are treated as text.</p>
+<h3 id="tested-packages">Tested packages<a class="headerlink" href="#tested-packages" title="Permanent link">&para;</a></h3>
+<p>Every week and before a release, the unit tests and the live tests of the databases, S3 and OpenSearch run with the oldest
+versions of the drivers that <code>multids</code> allows, on Python 3.11, and with the newest ones, on Python 3.14 and 3.15.</p>
 <p>Every connector conforms to the capability protocols in <code>multids.contracts</code>: object-storage connectors implement
 <code>read_object</code>, <code>write_object</code>, <code>list_object_page</code>, and <code>delete_object_ref</code>; record connectors implement <code>stream_records</code>
 and/or <code>write_records</code>. All connectors support <code>async with</code> / <code>with</code> as appropriate and expose idempotent <code>close()</code>
@@ -1312,55 +1337,55 @@ services:</p>
 <tr>
 <td>S3</td>
 <td>MinIO (S3-compatible)</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Auth, Unicode, multipart, pagination, cleanup, resume</td>
 </tr>
 <tr>
 <td>MySQL</td>
 <td><code>mysql:8.0</code> container</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Unicode, pagination, large streams, failure recovery</td>
 </tr>
 <tr>
 <td>PostgreSQL</td>
 <td><code>postgres:16</code> container</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Unicode, COPY bulk insert, NULL handling, streaming</td>
 </tr>
 <tr>
 <td>SQL Server</td>
 <td><code>mssql/server:2022-latest</code> container</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>ODBC driver installed in CI</td>
 </tr>
 <tr>
 <td>Azure Blob Storage</td>
 <td>Azurite (emulator)</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Every size, failed and cancelled uploads, replaced objects, presigned URLs</td>
 </tr>
 <tr>
 <td>Google Cloud Storage</td>
 <td><code>fake-gcs-server</code> (emulator), and Google's <code>storage-testbench</code> for resume</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>As Azure; presigned URLs are checked offline</td>
 </tr>
 <tr>
 <td>Redis</td>
 <td><code>redis:7</code> container</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Expiry, listing, cached lookups, messages, lost connections</td>
 </tr>
 <tr>
 <td>OpenSearch</td>
 <td><code>opensearchproject/opensearch:2.9.0</code></td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Bulk, scroll pagination, large loads, failure recovery</td>
 </tr>
 <tr>
 <td>Secrets</td>
 <td>Vault in development mode, <code>moto</code> for AWS</td>
-<td>3.11–3.13</td>
+<td>3.11–3.15</td>
 <td>Reading and rotation; each database is also tested with a changed password</td>
 </tr>
 <tr>
@@ -1373,7 +1398,7 @@ services:</p>
 <td>Comparisons and files</td>
 <td>PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together</td>
 <td>3.11</td>
-<td>Planted differences in each direction, Parquet exports and imports, jobs that are started twice, killed or time out</td>
+<td>Planted differences in each direction, many tables in one job, Parquet and JSON Lines files, jobs that are started twice, killed or time out</td>
 </tr>
 <tr>
 <td>Documentation</td>
@@ -1383,7 +1408,7 @@ services:</p>
 </tr>
 </tbody>
 </table>
-<p>The <code>Database Versions</code> workflow tests the other <a href="#tested-versions">versions</a> every week.</p>
+<p>The <code>Database Versions</code> and <code>Dependency Versions</code> workflows test the other <a href="#tested-versions">versions</a> every week.</p>
 <p>The <code>Cloud Tests</code> workflow runs the tests for S3, Athena, AWS Secrets Manager, Azure and Google Cloud against real
 accounts. It is prepared, but no account is connected yet; see <a href="../cloud-tests/">Cloud tests</a>.</p>
 <p>Integration tests live in <code>tests/integration/</code> and are marked <code>real_integration</code>.

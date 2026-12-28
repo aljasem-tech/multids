@@ -800,6 +800,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-110-to-111" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.10 to 1.11
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-19-to-110" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1067,6 +1078,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-110-to-111" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.10 to 1.11
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-19-to-110" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1199,6 +1221,29 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-110-to-111">From 1.10 to 1.11<a class="headerlink" href="#from-110-to-111" title="Permanent link">&para;</a></h2>
+<p>No code and no job file has to change.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Packages</td>
+<td>At least pydantic 2.4, asyncmy 0.2.17, greenlet 2.0.1, psycopg2-binary 2.9.5 and pyarrow 17 are required, because older versions did not work, and aioboto3 11.3 and boto3 1.28.17, because older ones ignore <code>AWS_ENDPOINT_URL</code>.</td>
+<td>Nothing, <code>pip</code> installs them.</td>
+</tr>
+<tr>
+<td><code>multids check</code></td>
+<td>It fails for jobs that would fail when they run: the destination lacks a column, or <code>create_table</code> finds no primary key or no type.</td>
+<td>Correct the job, or set <a href="../workflows/#when-the-source-gets-a-new-column"><code>on_new_column</code></a>.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="from-19-to-110">From 1.9 to 1.10<a class="headerlink" href="#from-19-to-110" title="Permanent link">&para;</a></h2>
 <p>No code has to change. If you run jobs from a file:</p>
 <table>
