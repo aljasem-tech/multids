@@ -1,0 +1,33 @@
+name: Cache cleanup
+
+# Keeps Actions cache storage inside the free allowance: every Monday,
+# delete caches that have not been accessed in 14 days.
+on:
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete stale caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cutoff=$(date -u -d '14 days ago' +%s)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | [.id, .last_accessed_at, .size_in_bytes, .key] | @tsv' |
+          while IFS=$'\t' read -r id accessed size key; do
+            ts=$(date -u -d "$accessed" +%s)
+            if [ "$ts" -lt "$cutoff" ]; then
+              echo "Deleting cache $id ($size bytes, last accessed $accessed): $key"
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+            else
+              echo "Keeping cache $id ($size bytes, last accessed $accessed): $key"
+            fi
+          done
