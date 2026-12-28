@@ -59,7 +59,9 @@ async def with_timeout(
     if timeout is None:
         return await operation()
     try:
-        return await asyncio.wait_for(operation(), timeout=timeout)
+        # Not wait_for: in Python 3.11, it ignores a cancellation that comes when the operation is just complete.
+        async with asyncio.timeout(timeout):
+            return await operation()
     except asyncio.TimeoutError as exc:
         raise ConnectorConnectionError(f"{operation_name} timed out after {timeout}s") from exc
 
@@ -649,7 +651,8 @@ async def check_connector_health(connector: Any, timeout: float = 5.0) -> Health
     try:
         ping = connector.ping
         if inspect.iscoroutinefunction(ping):
-            healthy = await asyncio.wait_for(ping(), timeout=timeout)
+            async with asyncio.timeout(timeout):
+                healthy = await ping()
         else:
             healthy = ping()
         latency = time.perf_counter() - started
@@ -664,6 +667,8 @@ async def check_connector_health(connector: Any, timeout: float = 5.0) -> Health
             latency_seconds=latency,
             details=details or None,
         )
+    except asyncio.CancelledError:
+        raise
     except BaseException as exc:
         return HealthStatus(
             backend=backend,
@@ -885,7 +890,8 @@ class ShutdownCoordinator:
         Returns True if drained, False if timeout elapsed.
         """
         try:
-            await asyncio.wait_for(self._drained.wait(), timeout=timeout)
+            async with asyncio.timeout(timeout):
+                await self._drained.wait()
             return True
         except asyncio.TimeoutError:
             return False

@@ -133,7 +133,8 @@ async def test_opensearch(tables: Tables, backend: str):  # noqa: F811
     database, search, index = tables.connect(backend), OpenSearchConnector(address), f"multids-{uuid.uuid4().hex[:8]}"
     columns, special = SOURCES[backend.partition("-")[0]]
     table = await tables.make(backend, columns)
-    skipped = {"txt", "medium", "raw"}  # Too long for one term.
+    # Too long for one term, and too large for the numbers of OpenSearch.
+    skipped = {"txt", "medium", "raw", "ubig"}
     if backend == "postgres-sync":
         skipped.add("doc")  # psycopg2 returns an object, and OpenSearch rejects its list with a number and a text.
     full = {name: value for name, value in {**COMMON, **special}.items() if name not in skipped}
@@ -146,7 +147,7 @@ async def test_opensearch(tables: Tables, backend: str):  # noqa: F811
         )
         await search._request("POST", f"/{index}/_refresh")
         result = await compare(database, search, **options, id_fields=["code"])
-        assert set(result.fields) <= {"price", "ubig", "cash", "big"}, [d.values for d in result.differences]
+        assert set(result.fields) <= {"price", "cash"}, [d.values for d in result.differences]
         assert (result.missing, result.extra) == (0, 0)
         assert (await compare(database, search, **options, key_fields=["code"], fields=["short", "ts", "d"])).equal
 

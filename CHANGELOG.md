@@ -17,6 +17,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **On Python 3.11, a cancellation could be lost**, so a job sometimes went on after `SIGTERM`, Ctrl+C or a timeout, instead of stopping. `check_connector_health()` ignored a cancellation on every version of Python.
 - `TIME` values of MySQL could not be written to OpenSearch.
 - When OpenSearch rejects documents, the error names the reason and the field.
 - `multids` commands could stop with an error on Windows if a message contained characters that the console cannot show.

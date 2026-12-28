@@ -12,7 +12,7 @@ from multids.connectors.sync.athena import SyncAthenaConnector
 from multids.connectors.sync.s3 import SyncS3Connector
 from multids.error_mapping import map_botocore_error, map_object_store_error, map_redis_error
 from multids.errors import ConnectorConnectionError, ConnectorOperationError
-from multids.reliability import RetryConfig
+from multids.reliability import RetryConfig, check_connector_health, with_timeout
 
 
 class ClientError(Exception):
@@ -134,3 +134,51 @@ def test_a_consumed_stream_is_not_uploaded_again():
     with pytest.raises(ConnectorConnectionError):
         connector.write_stream(iter([b"abcd", b"efgh"]), "bucket", "key")
     assert uploads == [b"abcd"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", range(5))
+async def test_a_cancellation_is_never_lost(steps: int):
+    """``asyncio.wait_for`` of Python 3.11 ignores a cancellation that comes when the operation is just complete."""
+    ready, finished = asyncio.Event(), False
+
+    async def operation() -> int:
+        await ready.wait()
+        return 1
+
+    async def caller() -> None:
+        nonlocal finished
+        await with_timeout(operation, timeout=30, operation_name="test")
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        finished = True
+
+    task = asyncio.create_task(caller())
+    for _ in range(3):
+        await asyncio.sleep(0)
+    ready.set()
+    for _ in range(steps):
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not finished
+
+
+@pytest.mark.asyncio
+async def test_a_health_check_can_be_cancelled():
+    class Slow:
+        async def ping(self) -> bool:
+            await asyncio.sleep(30)
+            return True
+
+    task = asyncio.create_task(check_connector_health(Slow()))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    status = await check_connector_health(Slow(), timeout=0.01)
+    assert not status.healthy
