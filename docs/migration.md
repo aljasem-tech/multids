@@ -3,6 +3,18 @@
 What to check when you upgrade `multids`. Find your current version and read every section above it. The
 [changelog](https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md) lists all changes.
 
+## From 1.9 to 1.10
+
+No code has to change. If you run jobs from a file:
+
+| Area | What changed | What to do |
+|------|--------------|------------|
+| `multids run`, overlapping runs | A job that is still running cannot be started a second time. The second run fails with the exit code 1. | Nothing. If you used `flock`, you can remove it. |
+| `multids run`, new files | There is a small `.lock` file next to each state or checkpoint file. | Nothing. It can stay. |
+
+If you wrote times to SQL Server with a version before 1.9, or copied data out of OpenSearch with one before 1.8,
+[`compare`](workflows.md#compare-source-and-destination) finds the records that are wrong or missing.
+
 ## From 1.8 to 1.9
 
 **If you wrote times with an offset other than UTC to SQL Server, check them.** Earlier versions dropped the offset, so

@@ -266,6 +266,7 @@ Sync twins live under `multids.connectors.sync` and mirror the async API with bl
 | `transfer(source, destination, ...)`          | Copy records with type conversion, checkpoints and resume      |
 | `create_table(source, destination, ...)`      | Create a table like the one in another database; import it from `multids` |
 | `sync_changes(source, destination, ...)`      | Copy only new and changed records; import it from `multids`    |
+| `compare(source, destination, ...)`          | Find missing, extra and different records; import it from `multids` |
 | `sync_deletions(source, destination, ...)`    | Delete the records that are no longer in the source; import it from `multids` |
 | `stream_transfer(source, destination, ...)`   | Like `transfer`, but yields the progress after each batch      |
 

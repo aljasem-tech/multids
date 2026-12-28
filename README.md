@@ -418,6 +418,7 @@ More tools for moving data:
 
 - `transfer()` copies a table or query to another database or to OpenSearch, and can resume after a failure.
   With `create_table=True`, it also creates the table in PostgreSQL, MySQL and SQL Server.
+- `compare()` finds the records that are missing or different after a transfer.
 - `sync_changes()` copies only the records that are new or changed since the last run, and `sync_deletions()` removes
   those that were deleted.
 - `multids.jsonlines` and `multids.parquet` read and write files with records, in object storage or on disk.
@@ -437,6 +438,7 @@ Run transfers that are described in a file, without Python code. See [Jobs](docs
 multids check jobs.yaml            # test the connections and tables
 multids run jobs.yaml --dry-run    # read and convert, but change nothing
 multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml orders
+multids compare jobs.yaml          # find records that are missing or different
 ```
 
 Other commands work with local files:

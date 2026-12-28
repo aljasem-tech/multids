@@ -245,6 +245,47 @@ million records.
 **A query as source** must return every record that belongs into the destination. If a filter in the query leaves some
 out, they are deleted.
 
+## Compare source and destination
+
+`compare` reads both sides, changes nothing, and tells you whether the copy is right:
+
+```python
+from multids import compare
+
+result = await compare(mysql, postgres, source_target="orders", destination_target="orders")
+if not result.equal:
+    print(result.missing, "missing,", result.extra, "extra,", result.different, "different")
+    print(result.fields)  # how many records differ in each field
+    print(result.missing_keys[:10], result.differences[:10])
+```
+
+It converts each source record as `transfer` does and compares the result with what is stored. So pass the same
+`schema_mapping`, `field_types`, `auto_convert` and `transform` as for the transfer. The source is a table, an index, a
+query or a `ParquetSource`; the destination is a SQL table or an OpenSearch index.
+
+**What counts as equal**
+
+- The same value in another type: `1.5` and `Decimal("1.50")`, a UUID and its text, JSON with another order of keys, or the
+  same moment with another offset. As everywhere in `multids`, times without an offset are taken as UTC.
+- Columns of single precision, such as `REAL`, are compared with six digits, because not every driver returns more.
+- Everything else must be the same, including upper and lower case and accents. Values that the destination could not store
+  exactly are reported, for example microseconds in a `DATETIME` of SQL Server. To accept them, set `time_tolerance`
+  (a `timedelta`) or `number_tolerance`.
+
+**Records that change meanwhile:** if there are differences, both sides are read a second time, and only what still differs
+is reported. For a table with many changes, compare up to a point in time: use a query as `source_target`, and the same
+condition as `destination_filter`.
+
+**Keys:** the primary key of the destination is used, or `_id` for OpenSearch. For others, pass `key_fields`, as the
+destination names them. If the `_id` was formed from other fields than `id`, name them in `id_fields`.
+
+**Memory and logs:** the keys and a hash of each record are held in memory, not the records. A million records need about
+165 MB, or 560 MB if all of them differ. `result.differences` holds the values that differ, but printing the result
+does not show them. There are at most 100 examples of each kind; change that with `limit`.
+
+`compare` does not repair anything. Use `transfer` with `write_mode="upsert"` for missing and different records, and
+[`sync_deletions`](#remove-what-was-deleted) for extra ones.
+
 ## Parquet files
 
 `ParquetSource` makes Parquet files in object storage or on disk a source for `transfer`:
@@ -264,6 +305,9 @@ result = await transfer(
     destination_target="events",
 )
 ```
+
+With `create_table=True`, the destination table gets the columns of the file. A Parquet file has no primary key, so name it if
+the table needs one: `create_table={"primary_key": ["id"]}`.
 
 For S3, use `ParquetSource(s3, "my-bucket")`. In the other direction, write a query to a file with
 `await write_parquet(s3, postgres.stream_records("SELECT * FROM events"), "my-bucket", "events.parquet")`. See

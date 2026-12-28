@@ -29,6 +29,19 @@ connectors are tested against a real service, or an emulator for S3, Azure and G
 The Azure Blob Storage and Google Cloud Storage connectors have only been tested against emulators, not against the real
 clouds. Try them with your own account before you rely on them.
 
+### Tested versions
+
+| Database | Tested on every change | Tested every week and before a release |
+|----------|------------------------|----------------------------------------|
+| PostgreSQL | 16 | 15, 19 |
+| MySQL | 8.0 | 8.4, 9.7, and the latest release |
+| MariaDB, with the MySQL connector | | 10.11, 12.3 |
+| SQL Server | 2022 | 2017, 2019, 2025 |
+| OpenSearch | 2.9 | the latest 2.x and 3.x |
+
+Versions in between should work, too. The weekly tests cover all value types, upserts, `create_table()`, transfers, incremental
+syncs, deletions and comparisons. MariaDB has no JSON type of its own, so its JSON columns are treated as text.
+
 Every connector conforms to the capability protocols in `multids.contracts`: object-storage connectors implement
 `read_object`, `write_object`, `list_object_page`, and `delete_object_ref`; record connectors implement `stream_records`
 and/or `write_records`. All connectors support `async with` / `with` as appropriate and expose idempotent `close()`
@@ -42,6 +55,7 @@ Run transfers that are described in a file, without Python code. See [Jobs](jobs
 multids check jobs.yaml            # test the connections and tables
 multids run jobs.yaml --dry-run    # read and convert, but change nothing
 multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml orders
+multids compare jobs.yaml          # find records that are missing or different
 ```
 
 Other commands work with local files:
@@ -75,7 +89,10 @@ services:
 | OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.13       | Bulk, scroll pagination, large loads, failure recovery |
 | Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.13       | Reading and rotation; each database is also tested with a changed password |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
+| Comparisons and files | PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together | 3.11 | Planted differences in each direction, Parquet exports and imports, jobs that are started twice, killed or time out |
 | Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs, and the Docker Compose example |
+
+The `Database Versions` workflow tests the other [versions](#tested-versions) every week.
 
 The `Cloud Tests` workflow runs the tests for S3, Athena, AWS Secrets Manager, Azure and Google Cloud against real
 accounts. It is prepared, but no account is connected yet; see [Cloud tests](cloud-tests.md).

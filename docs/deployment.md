@@ -14,7 +14,7 @@ Three points make it safe to run on a schedule:
 
 - **State:** the position is saved in a file after each batch. Keep that file on a volume that survives the container.
   If it is lost, the next run copies the whole table again, which is slow but does no harm.
-- **One run at a time:** two runs must not use the same state file.
+- **One run at a time:** if a job is still running, the next one [stops at once](jobs.md#one-run-at-a-time).
 - **Stopping:** containers are stopped with `SIGTERM`. The job cancels its work, closes the connections, and the next
   run continues after the last saved batch.
 
@@ -45,6 +45,11 @@ kubectl apply -f kubernetes.yaml
 
 `concurrencyPolicy: Forbid` prevents two runs at the same time. A run that fails is tried again, unless `jobs.yaml` itself
 is wrong (exit code 2).
+
+## Knowing that it works
+
+Alert on every exit code except 0. For numbers, run the job with `--output json` and collect the lines; see
+[Monitoring](jobs.md#monitoring). To prove that the copy is right, run `multids compare jobs.yaml` once a day at a quiet time.
 
 ## A service instead of a job
 

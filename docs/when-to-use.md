@@ -32,6 +32,8 @@ decide whether it fits your task.
   indexes, foreign keys or defaults. OpenSearch creates an index on the first write.
 - **Deleted rows need a second step.** `transfer` and `sync_changes` copy rows. `sync_deletions` removes the others, but
   reads all keys of both sides. For very large tables or deletions within seconds, use change data capture.
+- **You can check the result.** [`compare`](workflows.md#compare-source-and-destination) finds records that are missing or
+  different. It reads both sides completely.
 - **SQL is not translated.** Queries and placeholders work the same way on every connector, but the SQL itself must suit
   the database.
 - **Redis is a helper, not a destination.** Use it to cache lookups or announce finished work, not to store large tables.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timezone
@@ -402,3 +403,22 @@ def test_empty_tables_and_columns(tables: Any, disk: Any, jobfile: Any, capsys: 
 def test_wrong_file_jobs(jobfile: Any, capsys: Any, job: str, message: str):
     assert main(["run", jobfile(job)]) == 2
     assert message in capsys.readouterr().err
+
+
+def test_the_examples_of_the_documentation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    for name in ("SHOP_PASSWORD", "WAREHOUSE_PASSWORD", "WAREHOUSE"):
+        monkeypatch.setenv(name, "x")
+    text = (Path(__file__).parent.parent / "docs" / "jobs.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```yaml\n(.*?)```", text, re.DOTALL)
+    complete = [example for example in examples if example.startswith("connectors:")]
+    assert len(complete) == 2
+    path = tmp_path / "jobs.yaml"
+    for example in complete:
+        path.write_text(example, encoding="utf-8")
+        assert jobs.load_jobs(path).jobs
+    # The others are options of the first job.
+    options = [example for example in examples if example.startswith("    ")]
+    assert len(options) == 2
+    for option in options:
+        path.write_text(complete[0].replace("    create_table: true\n", option), encoding="utf-8")
+        jobs.load_jobs(path)

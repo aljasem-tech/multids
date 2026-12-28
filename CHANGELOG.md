@@ -7,6 +7,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Prove that a copy is right:** `compare()` reads source and destination, and reports records that are missing, extra, different or stored more than once. It works for SQL databases and OpenSearch, and changes nothing. `multids compare jobs.yaml` does it for the jobs of a file.
+- **Parquet files in jobs:** a `transfer` job can load a Parquet file from S3, Azure, Google Cloud or disk into a database, and write a table or query to one. A failed export keeps the old file.
+- **Jobs that run unattended:** `timeout` and `retries` for each job, and `--output json` for monitoring. A job that is still running cannot be started a second time.
+- `create_table()` and `create_table=True` accept a `ParquetSource` as source.
+- MariaDB is supported with the MySQL connector. Older and newer versions of each database are tested every week; see the support page.
+
+### Fixed
+
+- `multids` commands could stop with an error on Windows if a message contained characters that the console cannot show.
+- The benchmark table of the support page showed the speed of upserts from before 1.8.0.
+
 ## [1.9.0] - 2026-12-28
 
 ### Added
