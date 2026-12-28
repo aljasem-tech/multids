@@ -6,7 +6,8 @@ body:
     attributes:
       value: >-
         Thank you for telling us. Short answers are fine. This page is public: please remove passwords, host names and
-        personal data from everything you paste.
+        personal data from everything you paste. For a vulnerability, follow the
+        [security policy](https://github.com/aljasem-tech/multids/blob/main/SECURITY.md) instead.
   - type: dropdown
     id: kind
     attributes:

@@ -478,6 +478,8 @@ Your experience decides what comes next. You do not need a finished analysis, a 
 - [Ask for a feature](https://github.com/aljasem-tech/multids/issues/new?template=feature.yml) that you need in a project
 - [Tell us about the quickstart](https://github.com/aljasem-tech/multids/issues/new?template=quickstart.yml), and where you got stuck
 
+For a vulnerability, follow the [security policy](https://github.com/aljasem-tech/multids/blob/main/SECURITY.md) instead of opening an issue.
+
 ---
 
 ## Contributing
