@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-25
+## [1.9.0] - 2026-12-28
 
 ### Added
 
