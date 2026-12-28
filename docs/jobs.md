@@ -131,7 +131,7 @@ name in Python:
 |------|---------|
 | [`transfer`](workflows.md) | `write_mode` (`insert` or `upsert`), `checkpoint_path`, `validation_mode` |
 | [`sync_changes`](workflows.md#copy-only-what-has-changed) | `cursor_field` and `state_path` (both required), `initial`, `overlap`, `write_mode` |
-| `transfer` and `sync_changes` | [`create_table`](workflows.md#create-the-destination-table), `schema_mapping`, `field_types`, `batch_size`, `concurrency`, `auto_convert`, `destination_kwargs`, `source_kwargs` |
+| `transfer` and `sync_changes` | [`create_table`](workflows.md#create-the-destination-table), [`on_new_column`](workflows.md#when-the-source-gets-a-new-column), `schema_mapping`, `field_types`, `batch_size`, `concurrency`, `auto_convert`, `destination_kwargs`, `source_kwargs` |
 | `transfer` and `sync_changes` to a database | [`compare`](#compare) |
 | All | [`timeout`, `retries`](#timeouts-and-retries) |
 | [`sync_deletions`](workflows.md#remove-what-was-deleted) | `max_share`, `key_fields`, `source_key_fields`, `destination_filter`, `batch_size`, `source_kwargs` |
@@ -142,6 +142,8 @@ name in Python:
 - **`overlap`** is a time such as `30s`, `10m`, `2h` or `1d`, or a number if the cursor is one.
 - **`initial`** can be a time without quotes: `initial: 2024-01-31 00:00:00`.
 - **`create_table`** is `true`, or has options: `create_table: {primary_key: [order_no], column_types: {total: "NUMERIC(12, 2)"}}`.
+- **`on_new_column`** is `error`, `ignore` or `add`. `multids check` names the columns that differ, and shows the statement that
+  `add` would run.
 - **OpenSearch as source** returns the fields of each document, and its ID as `_id`. Rename it for a SQL table with
   `schema_mapping: {_id: id}`.
 

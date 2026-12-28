@@ -312,6 +312,10 @@ class TransferResult:
     validation_errors:
         Messages for the skipped records, limited to the first 100.
         ``records_skipped`` always holds the full count.
+    ignored_columns:
+        Fields that were left out with ``on_new_column="ignore"``.
+    added_columns:
+        Columns that were added with ``on_new_column="add"``.
     """
 
     records_copied: int
@@ -322,6 +326,8 @@ class TransferResult:
     cursor: Any = None
     records_skipped: int = 0
     validation_errors: tuple[str, ...] = ()
+    ignored_columns: tuple[str, ...] = ()
+    added_columns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -726,6 +732,8 @@ def _new_counters() -> dict[str, Any]:
         "bytes_copied": 0,
         "records_skipped": 0,
         "validation_errors": [],
+        "ignored_columns": {},  # A set that keeps the order.
+        "added_columns": (),
         "position": 0,
         "cursor": None,
         "next_batch": 0,
@@ -918,6 +926,65 @@ async def _create_destination(
     await create(source, destination, **tables, **options)
 
 
+async def _handle_new_columns(
+    source: Any,
+    destination: Any,
+    counters: dict[str, Any],
+    on_new_column: str,
+    *,
+    source_target: Optional[str],
+    destination_target: str,
+    schema_mapping: Optional[dict[str, str]],
+    create_table: bool | Mapping[str, Any],
+    transform: Any,
+) -> Optional[Callable[[Mapping[str, Any]], Mapping[str, Any]]]:
+    """Add missing columns, or return a function that checks or shortens the records."""
+    from .tables import _comparable_name, _describe, add_columns
+
+    if on_new_column not in ("error", "ignore", "add"):
+        raise ValueError(f"invalid on_new_column: {on_new_column!r}; use 'error', 'ignore' or 'add'")
+    if on_new_column == "add" and transform is not None:
+        raise ValueError(
+            "on_new_column='add' compares the tables, but transform changes the fields; "
+            "call multids.add_columns, and use 'error' or 'ignore' here"
+        )
+    to, schema = await _describe(destination, destination_target, "destination")
+    if not schema.fields:
+        return None  # A dry run that would create the table, or an error that the database explains better.
+    if on_new_column == "add":
+        if source_target is None:
+            raise ValueError("on_new_column='add' needs source_target")
+        if hasattr(source, "describe_file"):
+            source._keep_file = True  # The transfer reads the same file next.
+        types = create_table.get("column_types") if isinstance(create_table, Mapping) else None
+        changes = await add_columns(
+            source,
+            destination,
+            source_target=source_target,
+            destination_target=destination_target,
+            column_types=types,
+            schema_mapping=schema_mapping,
+        )
+        counters["added_columns"] = changes.missing
+        return None
+
+    columns = {_comparable_name(field.name, to) for field in schema.fields}
+
+    def known_only(record: Mapping[str, Any]) -> Mapping[str, Any]:
+        unknown = [name for name in record if _comparable_name(name, to) not in columns]
+        if not unknown:
+            return record
+        if on_new_column == "error":
+            raise ValueError(
+                f"the destination table {destination_target!r} has no column {', '.join(map(repr, unknown))}; "
+                "add it, or set on_new_column to 'add' or 'ignore'"
+            )
+        counters["ignored_columns"].update(dict.fromkeys(unknown))
+        return {name: value for name, value in record.items() if name not in unknown}
+
+    return known_only
+
+
 async def _run_transfer(  # noqa: C901
     source: Any,
     destination: Any,
@@ -945,6 +1012,7 @@ async def _run_transfer(  # noqa: C901
     cursor_field: Optional[str],
     write_mode: str,
     create_table: bool | Mapping[str, Any],
+    on_new_column: Optional[str],
 ) -> AsyncGenerator[TransferProgress, None]:
     """Run a transfer, yielding a snapshot after each written batch. Totals are kept in ``counters``."""
     if concurrency <= 0:
@@ -962,6 +1030,19 @@ async def _run_transfer(  # noqa: C901
         await _create_destination(
             source, destination, src_target, dst_target, create_table, schema_mapping, write_mode, destination_kwargs
         )
+    known_only = None
+    if on_new_column is not None:
+        known_only = await _handle_new_columns(
+            source,
+            destination,
+            counters,
+            on_new_column,
+            source_target=src_target,
+            destination_target=dst_target,
+            schema_mapping=schema_mapping,
+            create_table=create_table,
+            transform=transform,
+        )
     store, skip_count = _setup_transfer_checkpoint(checkpoint_path, resume)
     cursor_state = store.load_cursor() if store is not None else None
     if cursor_state is not None:
@@ -975,7 +1056,8 @@ async def _run_transfer(  # noqa: C901
     field_map = _build_field_map(source_schema, dest_schema, schema_mapping)
 
     async def process(record: Mapping[str, Any]) -> Mapping[str, Any]:
-        return await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
+        output = await _process_record(record, field_map, dest_schema, auto_convert, transform, field_types)
+        return output if known_only is None else known_only(output)
 
     async def write(batch: _Batch) -> TransferProgress:
         await _resolve_any(write_batch(dst_target, batch.records, **(destination_kwargs or {})))
@@ -1070,6 +1152,7 @@ async def transfer(
     cursor_field: Optional[str] = None,
     write_mode: str = INSERT,
     create_table: bool | Mapping[str, Any] = False,
+    on_new_column: Optional[str] = None,
 ) -> TransferResult:
     """Transfer records from a source connector to a destination connector.
 
@@ -1188,6 +1271,14 @@ async def transfer(
         :func:`multids.create_table`. Both sides must be tables of PostgreSQL,
         MySQL or SQL Server. A dict sets its options ``primary_key`` and
         ``column_types``. Fields added by ``transform`` get no column.
+    on_new_column:
+        What to do with a field that the destination table has no column for,
+        such as a new column of the source. ``"error"`` raises ``ValueError``
+        before the record is written. ``"ignore"`` leaves the field out and
+        names it in ``ignored_columns``. ``"add"`` adds the missing columns of
+        the source table first, with :func:`multids.add_columns`; it needs
+        the tables that ``create_table`` needs, and no ``transform``. By
+        default, the records are sent as they are, and the database decides.
 
     Returns
     -------
@@ -1236,6 +1327,7 @@ async def transfer(
         cursor_field=cursor_field,
         write_mode=write_mode,
         create_table=create_table,
+        on_new_column=on_new_column,
     )
     async with contextlib.aclosing(batches):
         async for snapshot in batches:
@@ -1250,6 +1342,8 @@ async def transfer(
         cursor=counters["cursor"],
         records_skipped=counters["records_skipped"],
         validation_errors=tuple(counters["validation_errors"]),
+        ignored_columns=tuple(counters["ignored_columns"]),
+        added_columns=counters["added_columns"],
     )
 
 
@@ -1279,6 +1373,7 @@ async def stream_transfer(
     cursor_field: Optional[str] = None,
     write_mode: str = INSERT,
     create_table: bool | Mapping[str, Any] = False,
+    on_new_column: Optional[str] = None,
 ) -> AsyncIterator[TransferProgress]:
     """Stream records from source to destination, yielding progress after each batch.
 
@@ -1326,6 +1421,7 @@ async def stream_transfer(
         cursor_field=cursor_field,
         write_mode=write_mode,
         create_table=create_table,
+        on_new_column=on_new_column,
     )
     async with contextlib.aclosing(batches):
         async for snapshot in batches:

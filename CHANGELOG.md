@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **New columns in the source:** `on_new_column` of `transfer()`, `sync_changes()` and jobs decides whether a column that the destination does not have is an error, is ignored, or is added. `add_columns()` does the same separately. `multids check` names columns that differ or have become too small.
+- Python 3.14 and 3.15.
+
+### Changed
+
+- **Newer versions of other packages can be installed next to multids:** SQLAlchemy 2.1, asyncmy 0.3, httpx 0.28 and later, aiofiles 24 and later. The oldest and newest versions are now tested every week.
+- Some minimum versions were too low to work and are now correct: pydantic 2.4, asyncmy 0.2.12 and psycopg2-binary 2.9.5.
+
+### Fixed
+
+- **The async PostgreSQL connector could not read a table that was changed while it was connected**, for example after a column was added. The first read on each connection failed.
+
 ## [1.10.0] - 2026-12-28
 
 ### Added

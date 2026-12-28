@@ -16,7 +16,7 @@ import signal
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, AsyncIterator, Iterator, Literal, Mapping, Optional, Sequence, Union
@@ -32,7 +32,8 @@ from .errors import ConnectorConnectionError, ConnectorDependencyError, Connecto
 from .incremental import _is_query, sync_changes
 from .parquet import ParquetSource, _write_file, arrow_types, named_types
 from .schema import _coerce_value, dump_json
-from .workflows import _apply_schema_mapping, _close_source, _discover_schema, _source_query, transfer
+from .tables import _column_changes
+from .workflows import TransferResult, _apply_schema_mapping, _close_source, _discover_schema, _source_query, transfer
 
 __all__ = ["JobFile", "SyncChangesJob", "SyncDeletionsJob", "TransferJob", "check", "compare_jobs", "load_jobs", "run"]
 
@@ -120,6 +121,7 @@ class _CopyJob(_Job):
     auto_convert: bool = True
     field_types: Optional[dict[str, str]] = None
     create_table: Union[bool, CreateTableOptions] = False
+    on_new_column: Optional[Literal["error", "ignore", "add"]] = None
     compare: Optional[CompareOptions] = None
 
 
@@ -274,6 +276,10 @@ def _check_job(name: str, section: Any, connectors: Mapping[str, Mapping[str, An
     return job
 
 
+#: Options of a transfer that have no meaning for a file.
+_ONLY_FOR_TABLES = {"write_mode", "checkpoint_path", "create_table", "on_new_column", "concurrency", "compare"}
+
+
 def _check_options(job: Job, source: str, destination: str) -> None:
     """Raise ``ValueError`` for options that do not work together."""
     for kind, target in ((source, job.source_target), (destination, job.destination_target)):
@@ -282,14 +288,23 @@ def _check_options(job: Job, source: str, destination: str) -> None:
                 raise ValueError(f"files are only for jobs of the type transfer, not {job.type}")
             _split_file(kind, target)
     if destination in _FILES:
-        unusable = job.model_fields_set & {"write_mode", "checkpoint_path", "create_table", "concurrency", "compare"}
+        unusable = job.model_fields_set & _ONLY_FOR_TABLES
         if unusable:
             raise ValueError(f"{min(unusable)} is not for a file as destination, which is always written as a whole")
-        return
-    if isinstance(job, _CopyJob) and job.create_table:
+    elif isinstance(job, _CopyJob):
+        _check_table_options(job, source, destination)
+
+
+def _check_table_options(job: _CopyJob, source: str, destination: str) -> None:
+    if job.create_table:
         if not {source, destination} <= {*_SQL, *_FILES} or (source in _SQL and _is_query(job.source_target)):
             raise ValueError(f"create_table needs a table, not a query, and {', '.join(_SQL)}")
-    if isinstance(job, _CopyJob) and job.retries and job.write_mode == "insert":
+    if job.on_new_column is not None:
+        if destination not in _SQL:
+            raise ValueError(f"on_new_column is only for a table as destination: {', '.join(_SQL)}")
+        if job.on_new_column == "add" and (source not in (*_SQL, *_FILES) or _is_query(job.source_target)):
+            raise ValueError(f"on_new_column: add needs a table, not a query, and {', '.join(_SQL)}")
+    if job.retries and job.write_mode == "insert":
         raise ValueError("retries need write_mode: upsert, because another attempt could store records twice")
 
 
@@ -353,6 +368,8 @@ class _DryRun:
         self._connector = connector
         self._schema: Optional[SchemaDescription] = None
         self.statements: list[str] = []
+        #: Whether the statements add the columns that the table does not have.
+        self.adds_columns = False
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._connector, name)
@@ -365,7 +382,9 @@ class _DryRun:
         self.statements.append(statement)
 
     async def bulk_write(self, target: str, records: Any, /, **options: Any) -> None:
-        if self._schema is None or not self._schema.fields or self._schema.backend == "opensearch":
+        if self.adds_columns or self._schema is None or not self._schema.fields:
+            return
+        if self._schema.backend == "opensearch":
             return
         columns = {field.name.casefold() for field in self._schema.fields}
         for record in records:
@@ -472,6 +491,8 @@ async def _export(job: TransferJob, kind: str, source: Any, destination: Any, dr
 async def _copy(job: Union[TransferJob, SyncChangesJob], source: Any, destination: Any, dry_run: bool) -> _Outcome:
     options = job.options()
     target = _DryRun(destination) if dry_run else destination
+    if isinstance(target, _DryRun):
+        target.adds_columns = job.on_new_column == "add"
     file_option = "checkpoint_path" if isinstance(job, TransferJob) else "state_path"
     with contextlib.ExitStack() as cleanup:
         path = options.get(file_option)
@@ -489,11 +510,24 @@ async def _copy(job: Union[TransferJob, SyncChangesJob], source: Any, destinatio
             result = await transfer(source, target, **options, resume=path is not None)
             if path and not dry_run:
                 Path(path).unlink(missing_ok=True)
-    statements = target.statements if isinstance(target, _DryRun) else []
+    return _copy_outcome(result, target.statements if isinstance(target, _DryRun) else [], dry_run)
+
+
+def _copy_outcome(result: TransferResult, statements: list[str], dry_run: bool) -> _Outcome:
     data: dict[str, Any] = {"records": result.records_copied}
+    details = list(statements)
     if statements:
         data["statements"] = statements
-    return _Outcome(f"{'would copy' if dry_run else 'copied'} {_count(result.records_copied)}", data, statements)
+    if result.added_columns:
+        data["added_columns"] = list(result.added_columns)
+        if not dry_run:
+            details.append(f"  added columns: {', '.join(result.added_columns)}")
+    if result.ignored_columns:
+        data["ignored_columns"] = list(result.ignored_columns)
+        details.append(
+            f"  not copied, because the destination has no such column: {', '.join(result.ignored_columns)}"
+        )
+    return _Outcome(f"{'would copy' if dry_run else 'copied'} {_count(result.records_copied)}", data, details)
 
 
 def _count(number: int) -> str:
@@ -746,7 +780,8 @@ def _comparable(job: Job, file: JobFile) -> bool:
     return isinstance(job, _CopyJob) and file.connector_type(job.destination) not in _FILES
 
 
-async def _compare_options(job: _CopyJob, source: Any, to_opensearch: bool) -> dict[str, Any]:
+async def _compare_options(job: _CopyJob, source: Any, destination: Any) -> dict[str, Any]:
+    to_opensearch = hasattr(destination, "search_after")
     names = {"source_target", "destination_target", "source_kwargs", "schema_mapping", "field_types", "auto_convert"}
     options: dict[str, Any] = {name: value for name, value in job.options().items() if name in names}
     if job.compare is not None:
@@ -767,6 +802,19 @@ async def _compare_options(job: _CopyJob, source: Any, to_opensearch: bool) -> d
         else:
             options["key_fields"] = [(job.schema_mapping or {}).get(name, name) for name in schema.primary_key]
     return options
+
+
+async def _ignored_columns(job: _CopyJob, source: Any, destination: Any) -> tuple[list[str], tuple[str, ...]]:
+    """Return the columns that the job copies, and those that it leaves out because the destination lacks them."""
+    if job.on_new_column != "ignore" or _is_query(job.source_target):
+        return [], ()
+    stored = {name.casefold() for name in await _columns(destination, job.destination_target) or ()}
+    schema = await _discover_schema(source, job.source_target)
+    names = [(job.schema_mapping or {}).get(field.name, field.name) for field in (schema.fields if schema else ())]
+    return (
+        [name for name in names if name.casefold() in stored],
+        tuple(name for name in names if name.casefold() not in stored),
+    )
 
 
 def _comparison_outcome(result: Comparison, show_values: bool) -> _Outcome:
@@ -849,8 +897,12 @@ async def compare_jobs(
                 assert isinstance(job, _CopyJob)
                 try:
                     source, destination = _source(job, file, connections), connections[job.destination]
-                    options = await _compare_options(job, source, hasattr(destination, "search_after"))
+                    options = await _compare_options(job, source, destination)
+                    copied, ignored = await _ignored_columns(job, source, destination)
+                    if ignored and options.get("fields") is None:
+                        options["fields"] = copied
                     result = await compare(source, destination, **options, limit=_EXAMPLES)
+                    result = replace(result, not_compared=(*result.not_compared, *ignored))
                     outcome = _comparison_outcome(result, show_values)
                 except Exception as exc:
                     error = report.explain(exc)
@@ -937,6 +989,36 @@ async def _table_problems(job: Job, source: Any, destination: Any, kind: str) ->
     return problems
 
 
+async def _column_notes(job: Job, source: Any, destination: Any) -> tuple[list[str], list[str]]:
+    """Compare the columns of two tables. Return what makes the job fail, and what is good to know."""
+    comparable = hasattr(source, "describe_file") or hasattr(source, "_quote_identifier")
+    if not isinstance(job, _CopyJob) or not comparable or not hasattr(destination, "_quote_identifier"):
+        return [], []
+    if _is_query(job.source_target) or not await _columns(destination, job.destination_target):
+        return [], []
+    types = job.create_table.column_types if isinstance(job.create_table, CreateTableOptions) else None
+    changes, statement = await _column_changes(
+        source, destination, job.source_target, job.destination_target, types, job.schema_mapping
+    )
+    problems, notes = [], []
+    if changes.missing:
+        names = ", ".join(map(repr, changes.missing))
+        if job.on_new_column == "add":
+            notes.append(f"the next run adds {names}: {statement()}")
+        elif job.on_new_column == "ignore":
+            notes.append(f"the destination table has no column {names}, so it is not copied")
+        else:
+            advice = "" if job.on_new_column else ", or set on_new_column to add or ignore"
+            problems.append(f"the destination table has no column {names}; add it{advice}")
+    if changes.unused:
+        notes.append(f"only the destination has {', '.join(map(repr, changes.unused))}; the job does not fill it")
+    notes += [
+        f"the column {name!r} of the destination may be unsuitable: {reason}; multids does not change it"
+        for name, reason in changes.unsuitable.items()
+    ]
+    return problems, notes
+
+
 async def check(file: JobFile) -> int:
     """Test every connector and the tables of every job, and print the results.
 
@@ -945,11 +1027,13 @@ async def check(file: JobFile) -> int:
     connections, broken, failed = _Connections(file), set(), False
     secrets = file.secrets()
 
-    def report(label: str, problems: list[str]) -> None:
+    def report(label: str, problems: list[str], notes: Sequence[str] = ()) -> None:
         nonlocal failed
         failed = failed or bool(problems)
         for problem in problems or ["ok"]:
             print(f"{label}: {problem}", flush=True)
+        for note in notes:
+            print(f"{label}: note: {note}", flush=True)
 
     try:
         for name in file.connectors:
@@ -965,13 +1049,15 @@ async def check(file: JobFile) -> int:
             if unavailable:
                 report(f"job {name}", [f"not checked, because the connector {unavailable[0]} does not work"])
                 continue
+            notes: list[str] = []
             try:
-                problems = await _table_problems(
-                    job, connections[job.source], connections[job.destination], file.connector_type(job.source)
-                )
+                source, destination = connections[job.source], connections[job.destination]
+                problems = await _table_problems(job, source, destination, file.connector_type(job.source))
+                if not problems:
+                    problems, notes = await _column_notes(job, _source(job, file, connections), destination)
             except Exception as exc:
                 problems = [_explain(exc, secrets)]
-            report(f"job {name}", problems)
+            report(f"job {name}", problems, notes)
     finally:
         await connections.close()
     return 1 if failed else 0

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, AsyncIterator, Callable, Iterable, Mapping
+from contextlib import aclosing
+from typing import Any, AsyncGenerator, AsyncIterator, Callable, Iterable, Mapping
 
 from ..contracts import (
     BulkWriteResult,
@@ -43,6 +44,26 @@ async def _aiter(records: Iterable[Any] | AsyncIterator[Any]) -> AsyncIterator[A
     else:
         for record in records:  # type: ignore[union-attr]
             yield record
+
+
+async def _stream(conn: Any, query: str, values: Iterable[Any]) -> AsyncGenerator[Any, None]:
+    """Yield the rows of a query from a cursor."""
+    started = False
+    try:
+        async with conn.transaction():
+            async for row in conn.cursor(query, *values, prefetch=_PREFETCH_ROWS):
+                started = True
+                yield row
+        return
+    except Exception as exc:
+        # The connection remembers the columns of a table that was changed since. asyncpg handles this only outside
+        # of a transaction, but a cursor needs one.
+        if started or type(exc).__name__ != "InvalidCachedStatementError":
+            raise
+    async with conn.transaction():
+        statement = await conn.prepare(query)
+        async for row in statement.cursor(*values, prefetch=_PREFETCH_ROWS):
+            yield row
 
 
 def _encode_json(value: Any) -> bytes:
@@ -227,8 +248,8 @@ class PostgreSQLConnector(AsyncConnectorContext, Connector):
             retry_if=_is_connection_error,
         )
         try:
-            async with conn.transaction():
-                async for row in conn.cursor(query, *values, prefetch=_PREFETCH_ROWS):
+            async with aclosing(_stream(conn, query, values)) as rows:
+                async for row in rows:
                     yield dict(row)
         except asyncio.CancelledError:
             raise

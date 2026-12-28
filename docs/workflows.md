@@ -178,6 +178,41 @@ print(preview.sql)
 In `transfer` and `sync_changes`, set these options with a dictionary:
 `create_table={"primary_key": ["order_no"], "column_types": {"total": "NUMERIC(12, 2)"}}`.
 
+## When the source gets a new column
+
+By default, multids sends every field to the database. If the destination table has no such column, the database rejects the
+record and the transfer stops. Choose something else with `on_new_column`, in `transfer`, `sync_changes` and jobs:
+
+| Value | What happens with a field that has no column |
+|-------|----------------------------------------------|
+| `"error"` | `ValueError` names it before the record is written. |
+| `"ignore"` | It is left out, and named in `result.ignored_columns`. |
+| `"add"` | The column is added first, and named in `result.added_columns`. |
+
+`"add"` needs a table as source, not a query, the same databases as `create_table`, and no `transform`. To see or run the
+statement yourself, call `add_columns`:
+
+```python
+from multids import add_columns
+
+changes = await add_columns(
+    mysql,
+    postgres,
+    source_target="orders",
+    destination_target="orders",
+    dry_run=True,
+)
+print(changes.sql, changes.unused, changes.unsuitable)
+```
+
+- **Records that are already in the copy have no value in a new column** until they are copied again. `sync_changes` copies
+  only records whose `cursor_field` changed. To fill the column, delete the state file and run it once more.
+- **Nothing is ever dropped or changed.** If the source loses a column, the old one stays, and new records have no value in
+  it. If it must not be empty, the database rejects them: allow empty values, or drop the column.
+- **A column that has become too small is not changed.** `changes.unsuitable` names the column and the reason, for example
+  after `VARCHAR(20)` became `VARCHAR(200)` in the source. Change its type in the destination yourself.
+- A renamed column is a new one for multids. Rename it in the destination, too, or use `schema_mapping`.
+
 ## Copy only what has changed
 
 `sync_changes` copies the records that are new or changed since its last run. Run it as often as you like:

@@ -175,6 +175,7 @@ async def sync_changes(
     cancel_event: Optional[asyncio.Event] = None,
     write_mode: str = UPSERT,
     create_table: bool | Mapping[str, Any] = False,
+    on_new_column: Optional[str] = None,
 ) -> TransferResult:
     """Copy the records that are new or have changed since the last call.
 
@@ -246,6 +247,7 @@ async def sync_changes(
         cursor_field=cursor_field,
         write_mode=write_mode,
         create_table=create_table,
+        on_new_column=on_new_column,
     )
     try:
         async for snapshot in batches:
@@ -265,4 +267,6 @@ async def sync_changes(
         bytes_copied=counters["bytes_copied"],
         duration_seconds=time.perf_counter() - counters["started"],
         cursor=saved,
+        ignored_columns=tuple(counters["ignored_columns"]),
+        added_columns=counters["added_columns"],
     )

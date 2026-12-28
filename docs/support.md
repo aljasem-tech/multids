@@ -2,7 +2,7 @@
 
 ## Supported Python versions
 
-`multids` supports Python 3.11, 3.12, and 3.13. The project follows semantic versioning: breaking public API changes are
+`multids` supports Python 3.11 to 3.15. The project follows semantic versioning: breaking public API changes are
 released only in a new major version; supported APIs receive a deprecation notice for at least one minor release before
 removal.
 
@@ -42,6 +42,11 @@ clouds. Try them with your own account before you rely on them.
 Versions in between should work, too. The weekly tests cover all value types, upserts, `create_table()`, transfers, incremental
 syncs, deletions and comparisons. MariaDB has no JSON type of its own, so its JSON columns are treated as text.
 
+### Tested packages
+
+Every week and before a release, the unit tests and the live tests of the databases, S3 and OpenSearch run with the oldest
+versions of the drivers that `multids` allows, on Python 3.11, and with the newest ones, on Python 3.14 and 3.15.
+
 Every connector conforms to the capability protocols in `multids.contracts`: object-storage connectors implement
 `read_object`, `write_object`, `list_object_page`, and `delete_object_ref`; record connectors implement `stream_records`
 and/or `write_records`. All connectors support `async with` / `with` as appropriate and expose idempotent `close()`
@@ -79,20 +84,20 @@ services:
 
 | Backend    | Service                                   | Python versions | Notes                                    |
 | ---------- | ----------------------------------------- | --------------- | ---------------------------------------- |
-| S3         | MinIO (S3-compatible)                     | 3.11–3.13       | Auth, Unicode, multipart, pagination, cleanup, resume |
-| MySQL      | `mysql:8.0` container                     | 3.11–3.13       | Unicode, pagination, large streams, failure recovery |
-| PostgreSQL | `postgres:16` container                    | 3.11–3.13       | Unicode, COPY bulk insert, NULL handling, streaming |
-| SQL Server | `mssql/server:2022-latest` container      | 3.11–3.13       | ODBC driver installed in CI              |
-| Azure Blob Storage | Azurite (emulator)                | 3.11–3.13       | Every size, failed and cancelled uploads, replaced objects, presigned URLs |
-| Google Cloud Storage | `fake-gcs-server` (emulator), and Google's `storage-testbench` for resume | 3.11–3.13 | As Azure; presigned URLs are checked offline |
-| Redis      | `redis:7` container                       | 3.11–3.13       | Expiry, listing, cached lookups, messages, lost connections |
-| OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.13       | Bulk, scroll pagination, large loads, failure recovery |
-| Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.13       | Reading and rotation; each database is also tested with a changed password |
+| S3         | MinIO (S3-compatible)                     | 3.11–3.15       | Auth, Unicode, multipart, pagination, cleanup, resume |
+| MySQL      | `mysql:8.0` container                     | 3.11–3.15       | Unicode, pagination, large streams, failure recovery |
+| PostgreSQL | `postgres:16` container                    | 3.11–3.15       | Unicode, COPY bulk insert, NULL handling, streaming |
+| SQL Server | `mssql/server:2022-latest` container      | 3.11–3.15       | ODBC driver installed in CI              |
+| Azure Blob Storage | Azurite (emulator)                | 3.11–3.15       | Every size, failed and cancelled uploads, replaced objects, presigned URLs |
+| Google Cloud Storage | `fake-gcs-server` (emulator), and Google's `storage-testbench` for resume | 3.11–3.15 | As Azure; presigned URLs are checked offline |
+| Redis      | `redis:7` container                       | 3.11–3.15       | Expiry, listing, cached lookups, messages, lost connections |
+| OpenSearch | `opensearchproject/opensearch:2.9.0`      | 3.11–3.15       | Bulk, scroll pagination, large loads, failure recovery |
+| Secrets    | Vault in development mode, `moto` for AWS | 3.11–3.15       | Reading and rotation; each database is also tested with a changed password |
 | Transfers  | PostgreSQL, MySQL and SQL Server together | 3.11            | Every value type in each direction, killed and resumed transfers |
 | Comparisons and files | PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together | 3.11 | Planted differences in each direction, Parquet exports and imports, jobs that are started twice, killed or time out |
 | Documentation | All of the above except Athena         | 3.11            | Runs every Python example of the README and docs, and the Docker Compose example |
 
-The `Database Versions` workflow tests the other [versions](#tested-versions) every week.
+The `Database Versions` and `Dependency Versions` workflows test the other [versions](#tested-versions) every week.
 
 The `Cloud Tests` workflow runs the tests for S3, Athena, AWS Secrets Manager, Azure and Google Cloud against real
 accounts. It is prepared, but no account is connected yet; see [Cloud tests](cloud-tests.md).

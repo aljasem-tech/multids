@@ -53,5 +53,5 @@ from .models import (  # noqa: F401
     to_dict,
     validate_record,
 )
-from .tables import create_table  # noqa: F401
+from .tables import add_columns, create_table  # noqa: F401
 from .workflows import TransferCursor, TransferResult, stream_transfer, transfer

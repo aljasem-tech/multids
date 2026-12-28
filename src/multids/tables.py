@@ -1,4 +1,4 @@
-"""Create a table in one database from the description of a table in another.
+"""Create a table in one database from the description of a table in another, and add columns to it later.
 
 :func:`create_table` works for PostgreSQL, MySQL and SQL Server, in every direction. It copies the columns, their
 types, which of them can be empty, and the primary key.
@@ -7,13 +7,14 @@ It does not copy indexes, foreign keys, defaults or generated values.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
-from dataclasses import dataclass
-from typing import Any, Mapping, Optional, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Callable, Mapping, Optional, Sequence
 
 from .contracts import SchemaDescription, SchemaField
 
-__all__ = ["TableCreation", "create_table"]
+__all__ = ["ColumnChanges", "TableCreation", "add_columns", "create_table"]
 
 POSTGRES = "postgres"
 MYSQL = "mysql"
@@ -88,6 +89,22 @@ class TableCreation:
     created: bool
     #: The primary key in ``sql``. Empty if there is none.
     primary_key: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ColumnChanges:
+    """What :func:`add_columns` found and did. All names are those of the destination."""
+
+    #: The statement that adds the missing columns, or ``None`` if there are none.
+    sql: Optional[str]
+    #: The columns of the source that the destination did not have.
+    missing: tuple[str, ...]
+    #: Whether they were added by this call. False for a dry run.
+    added: bool
+    #: The columns that only the destination has.
+    unused: tuple[str, ...] = ()
+    #: Columns that cannot hold every value of the source, with the reason. They are never changed.
+    unsuitable: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
 def _unknown(field: SchemaField, reason: str) -> ValueError:
@@ -278,3 +295,165 @@ async def create_table(
         if inspect.isawaitable(result):
             await result
     return TableCreation(sql, existed=existed, created=not existed and not dry_run, primary_key=tuple(key))
+
+
+#: The size of each integer type.
+_BITS = {
+    "tinyint": 8,
+    **dict.fromkeys(("smallint", "int2"), 16),
+    "mediumint": 24,
+    **dict.fromkeys(("int", "integer", "int4"), 32),
+    **dict.fromkeys(("bigint", "int8"), 64),
+}
+
+
+def _largest(column: SchemaField, dialect: str) -> Optional[int]:
+    """Return the largest value of an integer column, or ``None`` for other types."""
+    bits = _BITS.get(column.type.lower())
+    if bits is None:
+        return None
+    unsigned = column.unsigned or (dialect == MSSQL and bits == 8)
+    return int(2 ** (bits if unsigned else bits - 1) - 1)
+
+
+def _digits(column: SchemaField) -> Optional[tuple[int, int]]:
+    """Return the digits before and after the decimal point of an exact number."""
+    if column.type.lower() not in ("decimal", "numeric") or column.precision is None:
+        return None
+    scale = column.scale or 0
+    return column.precision - scale, scale
+
+
+def _unsuitable(column: SchemaField, origin: str, stored: SchemaField, to: str) -> Optional[str]:  # noqa: C901
+    """Return why ``stored`` cannot hold every value of ``column``, or ``None``. Only certain cases are reported."""
+    if column.nullable and not stored.nullable and not stored.primary_key:
+        return "it cannot be empty, but the column of the source can"
+    if "boolean" in (column.multids_type, stored.multids_type) or stored.primary_key:
+        return None  # create_table limits the length of text in a key on purpose.
+    native, kept = column.type.lower(), stored.type.lower()
+    if native in _SHORT_TEXT or native in _LONG_TEXT:
+        if stored.multids_type != "string":
+            return f"it is {stored.type}, but the column of the source holds text"
+        length = column.length if native in _SHORT_TEXT else None
+        if kept in _SHORT_TEXT and stored.length and (length is None or length > stored.length):
+            return f"it holds {stored.length} characters, but the column of the source {length or 'has no limit'}"
+        return None
+    largest, limit = _largest(column, origin), _largest(stored, to)
+    digits, places = _digits(column), _digits(stored)
+    if limit is not None:
+        if largest is not None and largest > limit:
+            return f"its largest value is {limit}, but that of the source {largest}"
+        if native in _FLOATS or (digits is not None and digits[1] > 0):
+            return f"it is {stored.type}, but the column of the source has decimal places"
+        if digits is not None and 10 ** digits[0] - 1 > limit:
+            return f"its largest value is {limit}, but numbers of the source have {digits[0]} digits"
+    if places is not None:
+        needed = (len(str(largest)), 0) if largest is not None else digits
+        if needed is not None and (needed[0] > places[0] or needed[1] > places[1]):
+            return (
+                f"it holds {places[0]} digits and {places[1]} decimal places, "
+                f"but the column of the source {needed[0]} and {needed[1]}"
+            )
+    return None
+
+
+def _add_statement(target: str, to: str, columns: Sequence[str]) -> str:
+    if to == MSSQL:
+        return f"ALTER TABLE {target} ADD {', '.join(columns)}"
+    word = "ADD COLUMN IF NOT EXISTS" if to == POSTGRES else "ADD COLUMN"
+    return f"ALTER TABLE {target} {', '.join(f'{word} {column}' for column in columns)}"
+
+
+def _comparable_name(name: str, dialect: str) -> str:
+    """Return a column name as the database compares it. Only quoted names of PostgreSQL depend on the case."""
+    return name if dialect == POSTGRES else name.casefold()
+
+
+async def _column_changes(
+    source: Any,
+    destination: Any,
+    source_target: str,
+    destination_target: str,
+    column_types: Optional[Mapping[str, str]],
+    schema_mapping: Optional[Mapping[str, str]],
+) -> tuple[ColumnChanges, Callable[[], str]]:
+    """Compare the columns. The second value creates the statement, and raises an error if a type is not certain."""
+    to, stored = await _describe(destination, destination_target, "destination")
+    if not stored.fields:
+        raise ValueError(f"the destination table {destination_target!r} does not exist, or you have no access to it")
+    origin, schema = await _describe(source, source_target, "source")
+    if not schema.fields:
+        raise ValueError(f"the source table {source_target!r} does not exist, or you have no access to it")
+    renamed = dict(schema_mapping or {})
+    wanted = {renamed.get(column.name, column.name): column for column in schema.fields}
+    types = dict(column_types or {})
+    for name in types:
+        if name not in wanted:
+            raise ValueError(f"the table has no column {name!r}; its columns are {', '.join(wanted)}")
+    existing = {_comparable_name(column.name, to): column for column in stored.fields}
+    missing = [name for name in wanted if _comparable_name(name, to) not in existing]
+    used = {_comparable_name(name, to) for name in wanted}
+    unsuitable = {}
+    for name, column in wanted.items():
+        kept = existing.get(_comparable_name(name, to))
+        reason = _unsuitable(column, origin, kept, to) if kept is not None and name not in types else None
+        if reason is not None:
+            unsuitable[name] = reason
+
+    def statement() -> str:
+        quote = destination._quote_identifier
+        return _add_statement(
+            destination_target,
+            to,
+            [
+                f"{quote(name)} {types.get(name) or _column_type(wanted[name], origin, to, False)} NULL"
+                for name in missing
+            ],
+        )
+
+    unused = tuple(column.name for key, column in existing.items() if key not in used)
+    return ColumnChanges(None, tuple(missing), False, unused, unsuitable), statement
+
+
+async def add_columns(
+    source: Any,
+    destination: Any,
+    *,
+    source_target: str,
+    destination_target: str,
+    column_types: Optional[Mapping[str, str]] = None,
+    schema_mapping: Optional[Mapping[str, str]] = None,
+    dry_run: bool = False,
+) -> ColumnChanges:
+    """Add the columns of ``source_target`` that the existing table ``destination_target`` does not have.
+
+    The connectors are those of :func:`create_table`, and so are the types. New
+    columns can always be empty, because the records that are there have no
+    value for them. Copy these records again to fill the columns.
+
+    Nothing else is changed: no column is dropped, and none gets another type.
+    ``result.unused`` names the columns that only the destination has, and
+    ``result.unsuitable`` those that cannot hold every value of the source.
+
+    Parameters
+    ----------
+    column_types:
+        Types for some of the columns, by their name in the destination. They
+        are put into the statement unchanged, so never take them from untrusted
+        input.
+    schema_mapping:
+        New names for columns, as in :func:`multids.transfer`.
+    dry_run:
+        Return the statement in ``result.sql`` without running it.
+    """
+    changes, statement = await _column_changes(
+        source, destination, source_target, destination_target, column_types, schema_mapping
+    )
+    if not changes.missing:
+        return changes
+    sql = statement()
+    if not dry_run:
+        result = destination.execute(sql)
+        if inspect.isawaitable(result):
+            await result
+    return replace(changes, sql=sql, added=not dry_run)
