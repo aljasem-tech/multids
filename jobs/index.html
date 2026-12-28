@@ -587,6 +587,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitoring
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#connectors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -602,6 +624,45 @@
     <span class="md-ellipsis">
       
         Jobs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Jobs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#timeouts-and-retries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timeouts and retries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#one-run-at-a-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One run at a time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
       
     </span>
   </a>
@@ -1001,6 +1062,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#monitoring" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Monitoring
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compare" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#connectors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1016,6 +1099,45 @@
     <span class="md-ellipsis">
       
         Jobs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Jobs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#timeouts-and-retries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Timeouts and retries
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#one-run-at-a-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        One run at a time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#parquet-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parquet files
       
     </span>
   </a>
@@ -1094,6 +1216,10 @@ Docker or Kubernetes. The <a href="../quickstart/">Quickstart</a> shows a comple
 <td>Runs one job.</td>
 </tr>
 <tr>
+<td><code>multids compare jobs.yaml</code></td>
+<td><a href="#compare">Compares source and destination</a> of the jobs that copy records, or of one job. It changes nothing.</td>
+</tr>
+<tr>
 <td><code>multids run jobs.yaml --dry-run</code></td>
 <td>Reads and converts all records and shows how many would be copied or deleted, and the statement for a new table. It changes nothing, not even the state file.</td>
 </tr>
@@ -1117,7 +1243,7 @@ happened:</p>
 </tr>
 <tr>
 <td>1</td>
-<td>A job or a check failed. The other jobs ran.</td>
+<td>A job or a check failed, or <code>compare</code> found differences. The other jobs ran.</td>
 <td>Yes, if the reason was temporary</td>
 </tr>
 <tr>
@@ -1132,9 +1258,36 @@ happened:</p>
 </tr>
 </tbody>
 </table>
+<h2 id="monitoring">Monitoring<a class="headerlink" href="#monitoring" title="Permanent link">&para;</a></h2>
+<p>With <code>--output json</code>, <code>run</code> and <code>compare</code> print one JSON object per job and line, for a log system or a script:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"job"</span><span class="p">:</span><span class="w"> </span><span class="s2">"orders"</span><span class="p">,</span><span class="w"> </span><span class="nt">"type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"sync_changes"</span><span class="p">,</span><span class="w"> </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"ok"</span><span class="p">,</span><span class="w"> </span><span class="nt">"dry_run"</span><span class="p">:</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span><span class="w"> </span><span class="nt">"attempts"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"records"</span><span class="p">:</span><span class="w"> </span><span class="mi">1204</span><span class="p">,</span><span class="w"> </span><span class="nt">"duration_seconds"</span><span class="p">:</span><span class="w"> </span><span class="mf">3.412</span><span class="p">,</span><span class="w"> </span><span class="nt">"finished_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-12-28T04:00:07+00:00"</span><span class="p">}</span>
+</code></pre></div>
+<p><code>status</code> is <code>ok</code>, <code>failed</code> or <code>stopped</code>, and <code>error</code> holds the reason of a failure. For <code>sync_deletions</code>, <code>records</code> are the
+deleted records and <code>checked</code> those that were compared. Passwords are replaced by <code>***</code>. A wrong file or command is reported
+as text on the standard error output, with the exit code 2.</p>
+<h2 id="compare">Compare<a class="headerlink" href="#compare" title="Permanent link">&para;</a></h2>
+<p><code>multids compare jobs.yaml</code> proves that a copy is right:</p>
+<div class="highlight"><pre><span></span><code>orders: 3 missing, 1 different; the source has 5,120 records and the destination 5,117, compared in 0.9 s
+  different fields: total (1)
+  missing: {'id': 5118}
+  missing: {'id': 5119}
+  missing: {'id': 5120}
+  different: {'id': 17}: total
+</code></pre></div>
+<p>It compares <a href="../workflows/#compare-source-and-destination">what the job would write</a> with what is stored. The output contains
+keys, but no other values unless you add <code>--show-values</code>. Run it after <code>multids run</code>: records that changed since then are
+differences, too. If deleted records are not removed by a <code>sync_deletions</code> job, they are reported as extra.</p>
+<p>A job can have options for the comparison:</p>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">compare</span><span class="p">:</span>
+<span class="w">      </span><span class="nt">key_fields</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">order_no</span><span class="p p-Indicator">]</span><span class="w">       </span><span class="c1"># if the destination table has no primary key</span>
+<span class="w">      </span><span class="nt">fields</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">order_no</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">total</span><span class="p p-Indicator">]</span><span class="w">    </span><span class="c1"># compare only these</span>
+<span class="w">      </span><span class="nt">time_tolerance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">1s</span><span class="w">           </span><span class="c1"># if the destination rounds times</span>
+<span class="w">      </span><span class="nt">number_tolerance</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">0.01</span>
+<span class="w">      </span><span class="nt">destination_filter</span><span class="p">:</span><span class="w"> </span><span class="s">"region</span><span class="nv"> </span><span class="s">=</span><span class="nv"> </span><span class="s">'EU'"</span>
+</code></pre></div>
 <h2 id="connectors">Connectors<a class="headerlink" href="#connectors" title="Permanent link">&para;</a></h2>
-<p>A job reads from <code>mysql</code>, <code>postgres</code>, <code>mssql</code>, <code>athena</code> or <code>opensearch</code>, and writes to all of them except <code>athena</code>. The
-settings are the parameters of the connector:</p>
+<p>A job reads from <code>mysql</code>, <code>postgres</code>, <code>mssql</code>, <code>athena</code>, <code>opensearch</code> or a <a href="#parquet-files">Parquet file</a>, and writes to all of
+them except <code>athena</code>. The settings are the parameters of the connector:</p>
 <table>
 <thead>
 <tr>
@@ -1158,6 +1311,22 @@ settings are the parameters of the connector:</p>
 <tr>
 <td><code>opensearch</code></td>
 <td><code>base_url</code>, <code>basic_auth_username</code>, <code>basic_auth_password</code> or <code>api_key</code></td>
+</tr>
+<tr>
+<td><code>s3</code></td>
+<td><code>region_name</code>, <code>endpoint_url</code>. The credentials come from the environment, as for other AWS tools.</td>
+</tr>
+<tr>
+<td><code>azure_blob</code></td>
+<td><code>connection_string</code>, or <code>account_url</code> and <code>credential</code></td>
+</tr>
+<tr>
+<td><code>gcs</code></td>
+<td><code>project</code>, <code>credentials_path</code></td>
+</tr>
+<tr>
+<td><code>local</code></td>
+<td><code>base_path</code>: the directory of the files</td>
 </tr>
 <tr>
 <td><code>athena</code></td>
@@ -1199,6 +1368,14 @@ name in Python:</p>
 <td><a href="../workflows/#create-the-destination-table"><code>create_table</code></a>, <code>schema_mapping</code>, <code>field_types</code>, <code>batch_size</code>, <code>concurrency</code>, <code>auto_convert</code>, <code>destination_kwargs</code>, <code>source_kwargs</code></td>
 </tr>
 <tr>
+<td><code>transfer</code> and <code>sync_changes</code> to a database</td>
+<td><a href="#compare"><code>compare</code></a></td>
+</tr>
+<tr>
+<td>All</td>
+<td><a href="#timeouts-and-retries"><code>timeout</code>, <code>retries</code></a></td>
+</tr>
+<tr>
 <td><a href="../workflows/#remove-what-was-deleted"><code>sync_deletions</code></a></td>
 <td><code>max_share</code>, <code>key_fields</code>, <code>source_key_fields</code>, <code>destination_filter</code>, <code>batch_size</code>, <code>source_kwargs</code></td>
 </tr>
@@ -1213,7 +1390,59 @@ name in Python:</p>
 <li><strong><code>create_table</code></strong> is <code>true</code>, or has options: <code>create_table: {primary_key: [order_no], column_types: {total: "NUMERIC(12, 2)"}}</code>.</li>
 <li><strong>OpenSearch as source</strong> returns the fields of each document, and its ID as <code>_id</code>. Rename it for a SQL table with
   <code>schema_mapping: {_id: id}</code>.</li>
-<li><strong>Do not run a job twice at the same time</strong>, because both would use the same state file. With cron, use <code>flock</code>.</li>
+</ul>
+<h3 id="timeouts-and-retries">Timeouts and retries<a class="headerlink" href="#timeouts-and-retries" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="w">    </span><span class="nt">timeout</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">30m</span>
+<span class="w">    </span><span class="nt">retries</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">3</span>
+</code></pre></div>
+<ul>
+<li><strong><code>timeout</code></strong> stops a job that takes longer. It applies to each attempt.</li>
+<li><strong><code>retries</code></strong> is how often a job is tried again after a timeout or an error of a database or the network. The first pause is
+  5 seconds, and each one is twice as long as the one before, up to 5 minutes. Wrong options and values are not tried again.</li>
+<li>A job continues where it stopped: <code>sync_changes</code> always, and <code>transfer</code> with <code>checkpoint_path</code>.</li>
+<li>A job that copies into a database with <code>write_mode: insert</code> cannot have <code>retries</code>, because another attempt could store
+  records twice. Use <code>upsert</code>.</li>
+</ul>
+<h3 id="one-run-at-a-time">One run at a time<a class="headerlink" href="#one-run-at-a-time" title="Permanent link">&para;</a></h3>
+<p>If a job is started while it is still running, the second run fails with the exit code 1 and changes nothing. This uses a lock
+of the operating system, so nothing has to be cleaned up after a crash.</p>
+<p>The lock is a file next to <code>state_path</code> or <code>checkpoint_path</code>. It therefore also works between containers that share this
+directory, if the file system supports locks. Jobs without such a file are only protected on the same computer. On
+Kubernetes, also set <code>concurrencyPolicy: Forbid</code>. The <code>.lock</code> files are empty or a few bytes long, and stay.</p>
+<h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
+<p>A <code>transfer</code> job can read a Parquet file, or write one. It needs <code>multids[parquet]</code>. The target is
+<code>bucket/path/name.parquet</code>, or a path for <code>local</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="nt">connectors</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">warehouse</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">postgres</span>
+<span class="w">    </span><span class="nt">settings</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">dsn</span><span class="p">:</span><span class="w"> </span><span class="s">"${WAREHOUSE}"</span><span class="p p-Indicator">}</span>
+<span class="w">  </span><span class="nt">storage</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">s3</span>
+<span class="w">    </span><span class="nt">settings</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">region_name</span><span class="p">:</span><span class="w"> </span><span class="nv">eu-central-1</span><span class="p p-Indicator">}</span>
+
+<span class="nt">jobs</span><span class="p">:</span>
+<span class="w">  </span><span class="nt">export-orders</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">transfer</span>
+<span class="w">    </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">warehouse</span>
+<span class="w">    </span><span class="nt">destination</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">storage</span>
+<span class="w">    </span><span class="nt">source_target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">SELECT * FROM orders WHERE total &gt; 0</span>
+<span class="w">    </span><span class="nt">destination_target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-bucket/exports/orders.parquet</span>
+<span class="w">  </span><span class="nt">load-orders</span><span class="p">:</span>
+<span class="w">    </span><span class="nt">type</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">transfer</span>
+<span class="w">    </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">storage</span>
+<span class="w">    </span><span class="nt">destination</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">warehouse</span>
+<span class="w">    </span><span class="nt">source_target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">my-bucket/exports/orders.parquet</span>
+<span class="w">    </span><span class="nt">destination_target</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">orders_copy</span>
+<span class="w">    </span><span class="nt">create_table</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">primary_key</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">id</span><span class="p p-Indicator">]}</span>
+</code></pre></div>
+<ul>
+<li><strong>A file is always written as a whole</strong>, and replaces the one with the same name. It appears when it is complete, so a
+  run that fails leaves the old one. Such a job can have <code>retries</code>, but no <code>checkpoint_path</code>, <code>write_mode</code> or <code>create_table</code>.</li>
+<li><strong>The types of the columns</strong> come from the table. For a query, they come from its first 10,000 records. If a column
+  is empty in all of them, set its type: <code>field_types: {shipped_at: datetime}</code>.</li>
+<li>JSON columns and UUIDs become text, because Parquet has no types for them that every tool reads.</li>
+<li><code>batch_size</code> is the number of records in memory (10,000), and <code>destination_kwargs: {compression: zstd}</code> sets another
+  compression than <code>snappy</code>.</li>
 </ul>
 <p>For own conversions with a <code>transform</code> function, write a <a href="../recipes/">program</a>.</p>
 

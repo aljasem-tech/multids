@@ -800,6 +800,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-19-to-110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.9 to 1.10
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-18-to-19" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1056,6 +1067,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#from-19-to-110" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        From 1.9 to 1.10
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#from-18-to-19" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1177,6 +1199,31 @@
 <h1 id="migration-guide">Migration guide<a class="headerlink" href="#migration-guide" title="Permanent link">&para;</a></h1>
 <p>What to check when you upgrade <code>multids</code>. Find your current version and read every section above it. The
 <a href="https://github.com/aljasem-tech/multids/blob/main/CHANGELOG.md">changelog</a> lists all changes.</p>
+<h2 id="from-19-to-110">From 1.9 to 1.10<a class="headerlink" href="#from-19-to-110" title="Permanent link">&para;</a></h2>
+<p>No code has to change. If you run jobs from a file:</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>What changed</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>multids run</code>, overlapping runs</td>
+<td>A job that is still running cannot be started a second time. The second run fails with the exit code 1.</td>
+<td>Nothing. If you used <code>flock</code>, you can remove it.</td>
+</tr>
+<tr>
+<td><code>multids run</code>, new files</td>
+<td>There is a small <code>.lock</code> file next to each state or checkpoint file.</td>
+<td>Nothing. It can stay.</td>
+</tr>
+</tbody>
+</table>
+<p>If you wrote times to SQL Server with a version before 1.9, or copied data out of OpenSearch with one before 1.8,
+<a href="../workflows/#compare-source-and-destination"><code>compare</code></a> finds the records that are wrong or missing.</p>
 <h2 id="from-18-to-19">From 1.8 to 1.9<a class="headerlink" href="#from-18-to-19" title="Permanent link">&para;</a></h2>
 <p><strong>If you wrote times with an offset other than UTC to SQL Server, check them.</strong> Earlier versions dropped the offset, so
 <code>10:30+02:00</code> was stored as 10:30 UTC. Times in UTC or without an offset are not affected.</p>

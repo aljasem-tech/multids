@@ -665,6 +665,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knowing-that-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knowing that it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-service-instead-of-a-job" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1045,6 +1056,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knowing-that-it-works" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knowing that it works
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#a-service-instead-of-a-job" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1098,7 +1120,7 @@ jobs.yaml</code> runs it and ends. No Python code is needed. All options are des
 <ul>
 <li><strong>State:</strong> the position is saved in a file after each batch. Keep that file on a volume that survives the container.
   If it is lost, the next run copies the whole table again, which is slow but does no harm.</li>
-<li><strong>One run at a time:</strong> two runs must not use the same state file.</li>
+<li><strong>One run at a time:</strong> if a job is still running, the next one <a href="../jobs/#one-run-at-a-time">stops at once</a>.</li>
 <li><strong>Stopping:</strong> containers are stopped with <code>SIGTERM</code>. The job cancels its work, closes the connections, and the next
   run continues after the last saved batch.</li>
 </ul>
@@ -1121,6 +1143,9 @@ kubectl<span class="w"> </span>apply<span class="w"> </span>-f<span class="w"> <
 </code></pre></div>
 <p><code>concurrencyPolicy: Forbid</code> prevents two runs at the same time. A run that fails is tried again, unless <code>jobs.yaml</code> itself
 is wrong (exit code 2).</p>
+<h2 id="knowing-that-it-works">Knowing that it works<a class="headerlink" href="#knowing-that-it-works" title="Permanent link">&para;</a></h2>
+<p>Alert on every exit code except 0. For numbers, run the job with <code>--output json</code> and collect the lines; see
+<a href="../jobs/#monitoring">Monitoring</a>. To prove that the copy is right, run <code>multids compare jobs.yaml</code> once a day at a quiet time.</p>
 <h2 id="a-service-instead-of-a-job">A service instead of a job<a class="headerlink" href="#a-service-instead-of-a-job" title="Permanent link">&para;</a></h2>
 <p>A program that runs all the time should report its health. <code>multids.health</code> builds the answers for <code>/healthz</code> and
 <code>/ready</code>; see <a href="../observability/">Reliability &amp; Observability</a>. Create the connectors once at the start, share them, and

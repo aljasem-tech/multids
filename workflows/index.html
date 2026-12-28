@@ -659,6 +659,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#compare-source-and-destination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare source and destination
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#parquet-files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1212,6 +1223,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#compare-source-and-destination" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare source and destination
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#parquet-files" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1467,6 +1489,38 @@ floating point numbers raise <code>ValueError</code>, because databases round th
 million records.</p>
 <p><strong>A query as source</strong> must return every record that belongs into the destination. If a filter in the query leaves some
 out, they are deleted.</p>
+<h2 id="compare-source-and-destination">Compare source and destination<a class="headerlink" href="#compare-source-and-destination" title="Permanent link">&para;</a></h2>
+<p><code>compare</code> reads both sides, changes nothing, and tells you whether the copy is right:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">compare</span>
+
+<span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">compare</span><span class="p">(</span><span class="n">mysql</span><span class="p">,</span> <span class="n">postgres</span><span class="p">,</span> <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span> <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">)</span>
+<span class="k">if</span> <span class="ow">not</span> <span class="n">result</span><span class="o">.</span><span class="n">equal</span><span class="p">:</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">missing</span><span class="p">,</span> <span class="s2">"missing,"</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">extra</span><span class="p">,</span> <span class="s2">"extra,"</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">different</span><span class="p">,</span> <span class="s2">"different"</span><span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">fields</span><span class="p">)</span>  <span class="c1"># how many records differ in each field</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">missing_keys</span><span class="p">[:</span><span class="mi">10</span><span class="p">],</span> <span class="n">result</span><span class="o">.</span><span class="n">differences</span><span class="p">[:</span><span class="mi">10</span><span class="p">])</span>
+</code></pre></div>
+<p>It converts each source record as <code>transfer</code> does and compares the result with what is stored. So pass the same
+<code>schema_mapping</code>, <code>field_types</code>, <code>auto_convert</code> and <code>transform</code> as for the transfer. The source is a table, an index, a
+query or a <code>ParquetSource</code>; the destination is a SQL table or an OpenSearch index.</p>
+<p><strong>What counts as equal</strong></p>
+<ul>
+<li>The same value in another type: <code>1.5</code> and <code>Decimal("1.50")</code>, a UUID and its text, JSON with another order of keys, or the
+  same moment with another offset. As everywhere in <code>multids</code>, times without an offset are taken as UTC.</li>
+<li>Columns of single precision, such as <code>REAL</code>, are compared with six digits, because not every driver returns more.</li>
+<li>Everything else must be the same, including upper and lower case and accents. Values that the destination could not store
+  exactly are reported, for example microseconds in a <code>DATETIME</code> of SQL Server. To accept them, set <code>time_tolerance</code>
+  (a <code>timedelta</code>) or <code>number_tolerance</code>.</li>
+</ul>
+<p><strong>Records that change meanwhile:</strong> if there are differences, both sides are read a second time, and only what still differs
+is reported. For a table with many changes, compare up to a point in time: use a query as <code>source_target</code>, and the same
+condition as <code>destination_filter</code>.</p>
+<p><strong>Keys:</strong> the primary key of the destination is used, or <code>_id</code> for OpenSearch. For others, pass <code>key_fields</code>, as the
+destination names them. If the <code>_id</code> was formed from other fields than <code>id</code>, name them in <code>id_fields</code>.</p>
+<p><strong>Memory and logs:</strong> the keys and a hash of each record are held in memory, not the records. A million records need about
+165 MB, or 560 MB if all of them differ. <code>result.differences</code> holds the values that differ, but printing the result
+does not show them. There are at most 100 examples of each kind; change that with <code>limit</code>.</p>
+<p><code>compare</code> does not repair anything. Use <code>transfer</code> with <code>write_mode="upsert"</code> for missing and different records, and
+<a href="#remove-what-was-deleted"><code>sync_deletions</code></a> for extra ones.</p>
 <h2 id="parquet-files">Parquet files<a class="headerlink" href="#parquet-files" title="Permanent link">&para;</a></h2>
 <p><code>ParquetSource</code> makes Parquet files in object storage or on disk a source for <code>transfer</code>:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
@@ -1483,6 +1537,8 @@ out, they are deleted.</p>
     <span class="n">destination_target</span><span class="o">=</span><span class="s2">"events"</span><span class="p">,</span>
 <span class="p">)</span>
 </code></pre></div>
+<p>With <code>create_table=True</code>, the destination table gets the columns of the file. A Parquet file has no primary key, so name it if
+the table needs one: <code>create_table={"primary_key": ["id"]}</code>.</p>
 <p>For S3, use <code>ParquetSource(s3, "my-bucket")</code>. In the other direction, write a query to a file with
 <code>await write_parquet(s3, postgres.stream_records("SELECT * FROM events"), "my-bucket", "events.parquet")</code>. See
 <a href="../usage/#parquet-files">Usage</a> for the types of the columns.</p>

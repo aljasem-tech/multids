@@ -707,6 +707,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Connector support">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tested-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tested versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1037,6 +1054,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Connector support">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tested-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tested versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1203,6 +1237,45 @@ removal.</p>
 connectors are tested against a real service, or an emulator for S3, Azure and Google Cloud, on every change.</p>
 <p>The Azure Blob Storage and Google Cloud Storage connectors have only been tested against emulators, not against the real
 clouds. Try them with your own account before you rely on them.</p>
+<h3 id="tested-versions">Tested versions<a class="headerlink" href="#tested-versions" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Database</th>
+<th>Tested on every change</th>
+<th>Tested every week and before a release</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PostgreSQL</td>
+<td>16</td>
+<td>15, 19</td>
+</tr>
+<tr>
+<td>MySQL</td>
+<td>8.0</td>
+<td>8.4, 9.7, and the latest release</td>
+</tr>
+<tr>
+<td>MariaDB, with the MySQL connector</td>
+<td></td>
+<td>10.11, 12.3</td>
+</tr>
+<tr>
+<td>SQL Server</td>
+<td>2022</td>
+<td>2017, 2019, 2025</td>
+</tr>
+<tr>
+<td>OpenSearch</td>
+<td>2.9</td>
+<td>the latest 2.x and 3.x</td>
+</tr>
+</tbody>
+</table>
+<p>Versions in between should work, too. The weekly tests cover all value types, upserts, <code>create_table()</code>, transfers, incremental
+syncs, deletions and comparisons. MariaDB has no JSON type of its own, so its JSON columns are treated as text.</p>
 <p>Every connector conforms to the capability protocols in <code>multids.contracts</code>: object-storage connectors implement
 <code>read_object</code>, <code>write_object</code>, <code>list_object_page</code>, and <code>delete_object_ref</code>; record connectors implement <code>stream_records</code>
 and/or <code>write_records</code>. All connectors support <code>async with</code> / <code>with</code> as appropriate and expose idempotent <code>close()</code>
@@ -1212,6 +1285,7 @@ methods. See <code>docs/api.md</code> for the full contract reference.</p>
 <div class="highlight"><pre><span></span><code>multids<span class="w"> </span>check<span class="w"> </span>jobs.yaml<span class="w">            </span><span class="c1"># test the connections and tables</span>
 multids<span class="w"> </span>run<span class="w"> </span>jobs.yaml<span class="w"> </span>--dry-run<span class="w">    </span><span class="c1"># read and convert, but change nothing</span>
 multids<span class="w"> </span>run<span class="w"> </span>jobs.yaml<span class="w">              </span><span class="c1"># run all jobs, or one: multids run jobs.yaml orders</span>
+multids<span class="w"> </span>compare<span class="w"> </span>jobs.yaml<span class="w">          </span><span class="c1"># find records that are missing or different</span>
 </code></pre></div>
 <p>Other commands work with local files:</p>
 <div class="highlight"><pre><span></span><code>multids<span class="w"> </span>ping<span class="w"> </span>--path<span class="w"> </span>./data
@@ -1296,6 +1370,12 @@ services:</p>
 <td>Every value type in each direction, killed and resumed transfers</td>
 </tr>
 <tr>
+<td>Comparisons and files</td>
+<td>PostgreSQL, MySQL, SQL Server, OpenSearch and MinIO together</td>
+<td>3.11</td>
+<td>Planted differences in each direction, Parquet exports and imports, jobs that are started twice, killed or time out</td>
+</tr>
+<tr>
 <td>Documentation</td>
 <td>All of the above except Athena</td>
 <td>3.11</td>
@@ -1303,6 +1383,7 @@ services:</p>
 </tr>
 </tbody>
 </table>
+<p>The <code>Database Versions</code> workflow tests the other <a href="#tested-versions">versions</a> every week.</p>
 <p>The <code>Cloud Tests</code> workflow runs the tests for S3, Athena, AWS Secrets Manager, Azure and Google Cloud against real
 accounts. It is prepared, but no account is connected yet; see <a href="../cloud-tests/">Cloud tests</a>.</p>
 <p>Integration tests live in <code>tests/integration/</code> and are marked <code>real_integration</code>.
@@ -1344,7 +1425,7 @@ python<span class="w"> </span>tools/benchmarks.py<span class="w"> </span>--compa
 </tr>
 </tbody>
 </table>
-<p>Rows per second with the async connectors, for 20,000 small rows:</p>
+<p>Rows per second with the async connectors, for 20,000 small rows, measured on 28 December 2026:</p>
 <table>
 <thead>
 <tr>
@@ -1356,23 +1437,23 @@ python<span class="w"> </span>tools/benchmarks.py<span class="w"> </span>--compa
 <tbody>
 <tr>
 <td>PostgreSQL</td>
-<td>214,856</td>
-<td>7,337</td>
+<td>316,473</td>
+<td>123,422</td>
 </tr>
 <tr>
 <td>MySQL</td>
-<td>72,006</td>
-<td>102,970</td>
+<td>119,203</td>
+<td>185,791</td>
 </tr>
 <tr>
 <td>SQL Server</td>
-<td>75,114</td>
-<td>2,517</td>
+<td>99,687</td>
+<td>52,030</td>
 </tr>
 </tbody>
 </table>
 <p>The databases run in containers on the same machine as the test, so there is almost no network delay. Expect lower
-numbers over a network, above all for upserts on PostgreSQL and SQL Server, which send one statement per row.</p>
+numbers over a network.</p>
 <p>The SQL/SQLite baseline is reproducible on any machine with SQLAlchemy; the other entries are recorded by the
 <code>Benchmarks</code> workflow. A throughput regression beyond <code>--tolerance</code> (default
 25%) fails the benchmark job.</p>
