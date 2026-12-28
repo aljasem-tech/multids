@@ -90,7 +90,7 @@ jobs:
       - name: Create S3 bucket
         run: python -c "import boto3; boto3.client('s3').create_bucket(Bucket='multids-jobs')"
       - name: Run the unit tests
-        run: pytest -q --ignore=tests/integration
+        run: env -u AWS_ENDPOINT_URL pytest -q --ignore=tests/integration
       - name: Run the live tests
         run: >-
           pytest tests/integration/test_postgres_integration.py
@@ -103,5 +103,6 @@ jobs:
           tests/integration/test_parquet_integration.py
           tests/integration/test_create_table_integration.py
           tests/integration/test_changed_tables_integration.py
+          tests/integration/test_many_tables_integration.py
           tests/integration/test_jobs_integration.py
           -m "integration or real_integration" -q -rs

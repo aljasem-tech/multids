@@ -272,12 +272,14 @@ jobs:
       - name: Run Azure resume tests
         run: pytest tests/integration/test_resume_integration.py -k azure -q
       - name: Run Google resume tests against Google's storage-testbench
+        timeout-minutes: 5
         # fake-gcs-server does not support questions about the state of an upload.
         env:
           STORAGE_EMULATOR_HOST: http://127.0.0.1:9000
         run: |
-          python -m venv /tmp/testbench
-          /tmp/testbench/bin/pip install -q "git+https://github.com/googleapis/storage-testbench@v0.67.0"
+          # The server does not support the newest versions of Python.
+          pip install -q uv && uv venv -q -p 3.12 /tmp/testbench
+          uv pip install -q -p /tmp/testbench/bin/python "git+https://github.com/googleapis/storage-testbench@v0.67.0"
           /tmp/testbench/bin/python -c "
           from testbench import rest_server
           from werkzeug.serving import run_simple
@@ -389,7 +391,7 @@ jobs:
       - name: Create S3 bucket
         run: python -c "import boto3; boto3.client('s3').create_bucket(Bucket='multids-jobs')"
       - name: Run transfer integration tests
-        run: pytest tests/integration/test_transfer_integration.py tests/integration/test_incremental_integration.py tests/integration/test_deletions_integration.py tests/integration/test_parquet_integration.py tests/integration/test_create_table_integration.py tests/integration/test_changed_tables_integration.py tests/integration/test_jobs_integration.py tests/integration/test_comparison_integration.py tests/integration/test_unattended_jobs_integration.py -m real_integration -q -rs
+        run: pytest tests/integration/test_transfer_integration.py tests/integration/test_incremental_integration.py tests/integration/test_deletions_integration.py tests/integration/test_parquet_integration.py tests/integration/test_create_table_integration.py tests/integration/test_changed_tables_integration.py tests/integration/test_many_tables_integration.py tests/integration/test_jobs_integration.py tests/integration/test_comparison_integration.py tests/integration/test_unattended_jobs_integration.py -m real_integration -q -rs
 
   documentation:
     name: Documentation examples
