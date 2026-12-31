@@ -17,8 +17,8 @@ from multids.connectors.sync.local import SyncLocalConnector
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_readme_local_json_example(tmp_path, monkeypatch):
-    """The README 'Async: write and read JSON locally' example."""
+def test_local_json_keeps_unicode(tmp_path, monkeypatch):
+    """Writing and reading JSON locally keeps Unicode unescaped."""
     monkeypatch.chdir(tmp_path)
 
     async def main():

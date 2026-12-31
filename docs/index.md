@@ -1,31 +1,49 @@
 # multids
 
-Async-first connectors for moving data across S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL,
-PostgreSQL, SQL Server, Redis, and local files — with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
-
-Install and run your first connector:
-
-```bash
-pip install multids
-```
+**Copy data between databases, search indexes, object storage and files with one Python API.**
 
 ```python
 import asyncio
-from multids.connectors.local import LocalConnector
+
+from multids import transfer
+from multids.connectors.postgres import PostgreSQLConnector
+from multids.connectors.sql import MySQLConnector
 
 
 async def main():
-    local = LocalConnector()
-    await local.write_json({"message": "Hello", "lang": "你好"}, "data.json")
-    print(await local.read_json("data.json"))
+    async with (
+        MySQLConnector("mysql+asyncmy://user:pass@localhost:3306/shop") as mysql,
+        PostgreSQLConnector("postgresql://user:pass@localhost:5432/warehouse") as postgres,
+    ):
+        result = await transfer(
+            mysql,
+            postgres,
+            source_target="orders",
+            destination_target="orders",
+            create_table=True,  # creates the table with matching types
+            write_mode="upsert",
+        )
+    print(f"Copied {result.records_copied} orders")
 
 
 asyncio.run(main())
 ```
 
+```bash
+pip install 'multids[mysql,postgres]'
+```
+
+Every connector has an async and a sync version, typed errors, automatic retries and telemetry. Transfers can resume
+after a failure.
+
+It connects Amazon S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, Redis
+and local files.
+
+[Try it with two local databases in ten minutes](quickstart.md)
+
 ## Start here
 
-- [Quickstart](quickstart.md) — install, then S3, OpenSearch, SQL, sync usage, and error handling
+- [Quickstart](quickstart.md) — copy a table from MySQL to PostgreSQL, and keep the copy up to date
 - [When to use multids](when-to-use.md) — good fits, poor fits, and alternatives
 - [Usage](usage.md) — patterns for every backend, including multipart resume and pagination
 

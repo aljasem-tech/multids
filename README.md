@@ -7,12 +7,43 @@
 [![Python](https://img.shields.io/pypi/pyversions/multids)](https://pypi.org/project/multids/)
 [![License](https://img.shields.io/github/license/aljasem-tech/multids)](https://github.com/aljasem-tech/multids/blob/main/LICENSE)
 
-Async-first connectors for moving data across S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL,
-PostgreSQL, SQL Server, Redis, and local files — with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.
+**Copy data between databases, search indexes, object storage and files with one Python API.**
 
-`multids` gives you one interface for many backends. Write a pipeline once, then point it at local files for testing
-and at S3 or a database for production. Every connector supports both async and sync usage, typed errors, automatic
-retries, and structured telemetry.
+```python
+import asyncio
+
+from multids import transfer
+from multids.connectors.postgres import PostgreSQLConnector
+from multids.connectors.sql import MySQLConnector
+
+
+async def main():
+    async with (
+        MySQLConnector("mysql+asyncmy://user:pass@localhost:3306/shop") as mysql,
+        PostgreSQLConnector("postgresql://user:pass@localhost:5432/warehouse") as postgres,
+    ):
+        result = await transfer(
+            mysql,
+            postgres,
+            source_target="orders",
+            destination_target="orders",
+            create_table=True,  # creates the table with matching types
+            write_mode="upsert",
+        )
+    print(f"Copied {result.records_copied} orders")
+
+
+asyncio.run(main())
+```
+
+```bash
+pip install 'multids[mysql,postgres]'
+```
+
+Every connector has an async and a sync version, typed errors, automatic retries and telemetry. Transfers can resume
+after a failure.
+
+[Try it with two local databases in ten minutes](https://aljasem-tech.github.io/multids/quickstart/)
 
 Full documentation: **https://aljasem-tech.github.io/multids/**
 
@@ -71,30 +102,7 @@ pip install 'multids[all]'
 ## Quick start
 
 To copy a table between two databases that one command starts on your computer, follow the
-[Quickstart](docs/quickstart.md). The examples below show single connectors.
-
-### Async: write and read JSON locally
-
-```python
-import asyncio
-from multids.connectors.local import LocalConnector
-
-
-async def main():
-    local = LocalConnector()
-
-    data = {"message": "Hello", "lang": "你好"}
-
-    # Write JSON with unescaped Unicode
-    await local.write_json(data, "path/to/data.json")
-
-    # Read it back
-    result = await local.read_json("path/to/data.json")
-    print(result)
-
-
-asyncio.run(main())
-```
+[Quickstart](https://aljasem-tech.github.io/multids/quickstart/). The examples below show single connectors.
 
 ### Async: upload to S3
 
@@ -425,14 +433,16 @@ More tools for moving data:
 - `multids.secret_providers` reads passwords from AWS Secrets Manager, Vault, files or environment variables, and picks up
   changed passwords without a restart.
 
-See the complete programs in [docs/recipes.md](docs/recipes.md), the details in [docs/workflows.md](docs/workflows.md),
-in [docs/jobs.md](docs/jobs.md), and the guides for [performance](docs/performance.md) and [deployment](docs/deployment.md).
+See the complete programs in [Transfer recipes](https://aljasem-tech.github.io/multids/recipes/), the details in
+[Data workflows](https://aljasem-tech.github.io/multids/workflows/) and [Jobs](https://aljasem-tech.github.io/multids/jobs/), and the
+guides for [performance](https://aljasem-tech.github.io/multids/performance/) and
+[deployment](https://aljasem-tech.github.io/multids/deployment/).
 
 ---
 
 ## CLI
 
-Run transfers that are described in a file, without Python code. See [Jobs](docs/jobs.md):
+Run transfers that are described in a file, without Python code. See [Jobs](https://aljasem-tech.github.io/multids/jobs/):
 
 ```bash
 multids check jobs.yaml            # test the connections and tables
@@ -441,8 +451,8 @@ multids run jobs.yaml              # run all jobs, or one: multids run jobs.yaml
 multids compare jobs.yaml          # find records that are missing or different
 ```
 
-One job can copy [every table of a database](docs/jobs.md#many-tables), add new columns, and read or write Parquet and JSON
-Lines files.
+One job can copy [every table of a database](https://aljasem-tech.github.io/multids/jobs/#many-tables), add new
+columns, and read or write Parquet and JSON Lines files.
 
 Other commands work with local files:
 
@@ -458,15 +468,15 @@ multids validate workflow.json
 
 | Guide              | Description                                              |
 |--------------------|----------------------------------------------------------|
-| [Quickstart](docs/quickstart.md)           | Install and run your first connector             |
-| [When to use multids](docs/when-to-use.md) | Good fits, poor fits, and alternatives            |
-| [Transfer recipes](docs/recipes.md)        | Complete programs for common transfers            |
-| [Usage](docs/usage.md)                     | Patterns for every backend, sync and async        |
-| [API reference](docs/api.md)               | Method signatures, errors, contracts              |
-| [Data workflows](docs/workflows.md)        | Copy, transform, and batch between connectors     |
-| [Reliability](docs/observability.md)       | Retries, timeouts, telemetry, error handling      |
-| [Support matrix](docs/support.md)          | Python versions, extras, CI coverage              |
-| [Migration guide](docs/migration.md)       | What to check when you upgrade                    |
+| [Quickstart](https://aljasem-tech.github.io/multids/quickstart/)           | Install and run your first connector             |
+| [When to use multids](https://aljasem-tech.github.io/multids/when-to-use/) | Good fits, poor fits, and alternatives            |
+| [Transfer recipes](https://aljasem-tech.github.io/multids/recipes/)        | Complete programs for common transfers            |
+| [Usage](https://aljasem-tech.github.io/multids/usage/)                     | Patterns for every backend, sync and async        |
+| [API reference](https://aljasem-tech.github.io/multids/api/)               | Method signatures, errors, contracts              |
+| [Data workflows](https://aljasem-tech.github.io/multids/workflows/)        | Copy, transform, and batch between connectors     |
+| [Reliability](https://aljasem-tech.github.io/multids/observability/)       | Retries, timeouts, telemetry, error handling      |
+| [Support matrix](https://aljasem-tech.github.io/multids/support/)          | Python versions, extras, CI coverage              |
+| [Migration guide](https://aljasem-tech.github.io/multids/migration/)       | What to check when you upgrade                    |
 
 ---
 
@@ -484,9 +494,9 @@ For a vulnerability, follow the [security policy](https://github.com/aljasem-tec
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, testing, and the pull
+Contributions are welcome. See [CONTRIBUTING.md](https://github.com/aljasem-tech/multids/blob/main/CONTRIBUTING.md) for development setup, testing, and the pull
 request process.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/aljasem-tech/multids/blob/main/LICENSE).
