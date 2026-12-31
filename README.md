@@ -45,7 +45,8 @@ after a failure.
 
 ![A transfer is killed after 40,000 of 100,000 orders. The same command copies the other 60,000, and a comparison finds no differences.](https://raw.githubusercontent.com/aljasem-tech/multids/main/demo/multids-demo.gif)
 
-[The programs in this recording](https://github.com/aljasem-tech/multids/tree/main/demo)
+[Watch the narrated video (2 minutes)](https://www.youtube.com/watch?v=2lv8x20XsgM) or
+[run the programs yourself](https://github.com/aljasem-tech/multids/tree/main/demo)
 
 [Try it with two local databases in ten minutes](https://aljasem-tech.github.io/multids/quickstart/)
 
