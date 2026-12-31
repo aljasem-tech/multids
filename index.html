@@ -1039,26 +1039,42 @@
 
 
 <h1 id="multids">multids<a class="headerlink" href="#multids" title="Permanent link">&para;</a></h1>
-<p>Async-first connectors for moving data across S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL,
-PostgreSQL, SQL Server, Redis, and local files — with a single, consistent API for streaming, bulk I/O, resumable uploads, and reliability hardening.</p>
-<p>Install and run your first connector:</p>
-<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span>multids
-</code></pre></div>
+<p><strong>Copy data between databases, search indexes, object storage and files with one Python API.</strong></p>
 <div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">asyncio</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.local</span><span class="w"> </span><span class="kn">import</span> <span class="n">LocalConnector</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids</span><span class="w"> </span><span class="kn">import</span> <span class="n">transfer</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.postgres</span><span class="w"> </span><span class="kn">import</span> <span class="n">PostgreSQLConnector</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">multids.connectors.sql</span><span class="w"> </span><span class="kn">import</span> <span class="n">MySQLConnector</span>
 
 
 <span class="k">async</span> <span class="k">def</span><span class="w"> </span><span class="nf">main</span><span class="p">():</span>
-    <span class="n">local</span> <span class="o">=</span> <span class="n">LocalConnector</span><span class="p">()</span>
-    <span class="k">await</span> <span class="n">local</span><span class="o">.</span><span class="n">write_json</span><span class="p">({</span><span class="s2">"message"</span><span class="p">:</span> <span class="s2">"Hello"</span><span class="p">,</span> <span class="s2">"lang"</span><span class="p">:</span> <span class="s2">"你好"</span><span class="p">},</span> <span class="s2">"data.json"</span><span class="p">)</span>
-    <span class="nb">print</span><span class="p">(</span><span class="k">await</span> <span class="n">local</span><span class="o">.</span><span class="n">read_json</span><span class="p">(</span><span class="s2">"data.json"</span><span class="p">))</span>
+    <span class="k">async</span> <span class="k">with</span> <span class="p">(</span>
+        <span class="n">MySQLConnector</span><span class="p">(</span><span class="s2">"mysql+asyncmy://user:pass@localhost:3306/shop"</span><span class="p">)</span> <span class="k">as</span> <span class="n">mysql</span><span class="p">,</span>
+        <span class="n">PostgreSQLConnector</span><span class="p">(</span><span class="s2">"postgresql://user:pass@localhost:5432/warehouse"</span><span class="p">)</span> <span class="k">as</span> <span class="n">postgres</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="n">result</span> <span class="o">=</span> <span class="k">await</span> <span class="n">transfer</span><span class="p">(</span>
+            <span class="n">mysql</span><span class="p">,</span>
+            <span class="n">postgres</span><span class="p">,</span>
+            <span class="n">source_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+            <span class="n">destination_target</span><span class="o">=</span><span class="s2">"orders"</span><span class="p">,</span>
+            <span class="n">create_table</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>  <span class="c1"># creates the table with matching types</span>
+            <span class="n">write_mode</span><span class="o">=</span><span class="s2">"upsert"</span><span class="p">,</span>
+        <span class="p">)</span>
+    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Copied </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">records_copied</span><span class="si">}</span><span class="s2"> orders"</span><span class="p">)</span>
 
 
 <span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
 </code></pre></div>
+<div class="highlight"><pre><span></span><code>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'multids[mysql,postgres]'</span>
+</code></pre></div>
+<p>Every connector has an async and a sync version, typed errors, automatic retries and telemetry. Transfers can resume
+after a failure.</p>
+<p>It connects Amazon S3, Azure Blob Storage, Google Cloud Storage, OpenSearch, Athena, MySQL, PostgreSQL, SQL Server, Redis
+and local files.</p>
+<p><a href="quickstart/">Try it with two local databases in ten minutes</a></p>
 <h2 id="start-here">Start here<a class="headerlink" href="#start-here" title="Permanent link">&para;</a></h2>
 <ul>
-<li><a href="quickstart/">Quickstart</a> — install, then S3, OpenSearch, SQL, sync usage, and error handling</li>
+<li><a href="quickstart/">Quickstart</a> — copy a table from MySQL to PostgreSQL, and keep the copy up to date</li>
 <li><a href="when-to-use/">When to use multids</a> — good fits, poor fits, and alternatives</li>
 <li><a href="usage/">Usage</a> — patterns for every backend, including multipart resume and pagination</li>
 </ul>
