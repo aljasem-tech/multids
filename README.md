@@ -43,6 +43,10 @@ pip install 'multids[mysql,postgres]'
 Every connector has an async and a sync version, typed errors, automatic retries and telemetry. Transfers can resume
 after a failure.
 
+![A transfer is killed after 40,000 of 100,000 orders. The same command copies the other 60,000, and a comparison finds no differences.](https://raw.githubusercontent.com/aljasem-tech/multids/main/demo/multids-demo.gif)
+
+[The programs in this recording](https://github.com/aljasem-tech/multids/tree/main/demo)
+
 [Try it with two local databases in ten minutes](https://aljasem-tech.github.io/multids/quickstart/)
 
 Full documentation: **https://aljasem-tech.github.io/multids/**
